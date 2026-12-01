@@ -1576,6 +1576,23 @@ garry_daemons_set <- function() {
   isTRUE(.garry_state$pools_set)
 }
 
+# Whether `lib` holds a garry that covr instrumented. covr's add_hooks()
+# writes hooks calling covr into the package's load script, which a plain
+# install never names. Any `covr:::` call counts, not one function: covr
+# 4.0 dropped `covr:::save_trace` from the hooks, and daemons loaded the
+# instrumented garry until this matched more than that one name.
+.covr_instrumented <- function(lib) {
+  ls_ <- file.path(lib, "garry", "R", "garry")
+  file.exists(ls_) &&
+    any(grepl(
+      "covr:::",
+      tryCatch(readLines(ls_, warn = FALSE), error = function(e) {
+        character(0)
+      }),
+      fixed = TRUE
+    ))
+}
+
 # Coverage-safe daemon library path: when covr is active, scope R_LIBS
 # (for the daemon spawn only) to exclude covr's temp install library,
 # provided the real garry exists elsewhere on the path. Returns a
@@ -1590,22 +1607,9 @@ garry_daemons_set <- function() {
   # the SOURCE TREE, so find.package() points there while covr's
   # instrumented install still sits first on the lib path (diagnosed
   # 2026-08-12: daemons resolved the instrumented copy and wrote the
-  # corrupt traces). An instrumented install is recognisable by the
-  # covr save-hook covr:::add_hooks() writes into the package load
-  # script.
-  instrumented <- function(lib) {
-    ls_ <- file.path(lib, "garry", "R", "garry")
-    file.exists(ls_) &&
-      any(grepl(
-        "covr:::save_trace",
-        tryCatch(readLines(ls_, warn = FALSE), error = function(e) {
-          character(0)
-        }),
-        fixed = TRUE
-      ))
-  }
+  # corrupt traces).
   libs <- .libPaths()
-  bad <- vapply(libs, instrumented, logical(1))
+  bad <- vapply(libs, .covr_instrumented, logical(1))
   clean <- libs[!bad]
   has_garry <- vapply(
     clean,

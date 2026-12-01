@@ -440,6 +440,11 @@
   to a daemon with garry's source kept weighed 4.7 MB again, and now weighs
   24 kB. `.onLoad()` calls `S7_on_load()`, `.onUnload()` calls `S7_on_unload()`,
   and `S7_on_build()` drops the placeholders from garry's namespace.
+* Under covr 4, daemons load the plain garry again, not covr's instrumented
+  copy. garry told covr's library apart by the `covr:::save_trace` hook covr 3
+  wrote into the package's load script. covr 4.0 dropped that call, so daemons
+  loaded the instrumented garry, and under covr 4.1.0 a pool-quiesce timing test
+  failed 2 of 4 runs, as on CI. Any `covr:::` hook now marks the library.
 * garry sizes and pins its pools to the CPUs this process may use, not the
   whole machine. On Linux these are the process's affinity list, which a
   container's cpuset, a systemd scope's `AllowedCPUs` or a `taskset` narrows,
