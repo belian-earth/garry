@@ -604,6 +604,13 @@ test_that("a payload loses its srcrefs and nothing else", {
   expect_identical(class(y$obj), class(x$obj))
   expect_identical(y$obj@v, 2)
   expect_error(y$obj@v <- c(1, 2), "v must be one number")
+  # instances share one stripped class, which still constructs and
+  # validates (from S7 1.0 through its class reference)
+  z <- garry:::.unsrc(list(a = x$obj, b = x$obj))
+  expect_false(.carries_src(z))
+  expect_identical(S7::S7_class(z$a), S7::S7_class(z$b))
+  expect_identical(S7::S7_class(z$a)(v = 3)@v, 3)
+  expect_error(S7::S7_class(z$a)(v = c(1, 2)), "v must be one number")
   # what carries none comes back as NULL, and is never copied
   expect_null(garry:::.unsrc(list(1, "a", matrix(1:4, 2), quote(f(x, , 1)))))
   expect_null(garry:::.unsrc(y))

@@ -420,6 +420,18 @@
 
 ## Bug fixes
 
+* garry works with S7 1.0.0 and needs it. Under S7 1.0.0, `method(op, sig) <- f`
+  rebinds `op` to a placeholder when the generic is another package's, so the
+  second and third methods each operator loop registered called the placeholder:
+  238 of 11,120 test expectations failed with `could not find function "op"`.
+  Between a raster and a number or logical scalar, either way round, `*`, `/`,
+  `^`, `%%` and the comparisons failed (`+` and `-` are S3 methods and held),
+  and so did a dataset's arithmetic with a number. Those methods are now
+  registered by a call. S7 1.0.0 also keeps an object's class behind a
+  reference, which the srcref stripping below did not follow: a `GridSpec` sent
+  to a daemon with garry's source kept weighed 4.7 MB again, and now weighs
+  24 kB. `.onLoad()` calls `S7_on_load()`, `.onUnload()` calls `S7_on_unload()`,
+  and `S7_on_build()` drops the placeholders from garry's namespace.
 * garry sizes and pins its pools to the CPUs this process may use, not the
   whole machine. On Linux these are the process's affinity list, which a
   container's cpuset, a systemd scope's `AllowedCPUs` or a `taskset` narrows,

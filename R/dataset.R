@@ -2083,24 +2083,33 @@ for (op_name in c(
   "%%"
 )) {
   op_fn <- get(op_name, envir = baseenv())
-  S7::method(op_fn, list(LazyDataset, LazyDataset)) <-
+  .s7_register(
+    op_fn,
+    list(LazyDataset, LazyDataset),
     local({
       f <- op_fn
       s <- op_name
       function(e1, e2) .ds_ds_arith(e1, e2, f, s)
     })
-  S7::method(op_fn, list(LazyDataset, S7::class_numeric)) <-
+  )
+  .s7_register(
+    op_fn,
+    list(LazyDataset, S7::class_numeric),
     local({
       f <- op_fn
       s <- op_name
       function(e1, e2) .ds_scalar_arith(e1, e2, f, s, FALSE)
     })
-  S7::method(op_fn, list(S7::class_numeric, LazyDataset)) <-
+  )
+  .s7_register(
+    op_fn,
+    list(S7::class_numeric, LazyDataset),
     local({
       f <- op_fn
       s <- op_name
       function(e1, e2) .ds_scalar_arith(e2, e1, f, s, TRUE)
     })
+  )
 }
 
 #' @rawNamespace S3method(Math, "garry::LazyDataset", .lazy_math_dataset)

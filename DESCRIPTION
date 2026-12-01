@@ -14,7 +14,7 @@ Roxygen: list(markdown = TRUE)
 Depends:
     R (>= 4.4.0)
 Imports:
-    S7,
+    S7 (>= 1.0.0),
     anvl (>= 0.5.1),
     cli,
     codetools,
