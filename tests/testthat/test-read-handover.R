@@ -103,7 +103,7 @@
   .ho_live()
 }
 
-test_that("an adopted read holds the files' bytes and fails as an R read does", {
+test_that("an adopted read holds the files' bytes, and a failed read frees its block", {
   dir <- withr::local_tempdir()
   cube <- array(as.numeric(1:60), c(3L, 4L, 5L))
   bins <- .ho_bins(dir, "b", cube)
@@ -111,13 +111,13 @@ test_that("an adopted read holds the files' bytes and fails as an R read does", 
   withr::defer(garry:::.gd_drop_inputs())
   got <- garry:::g_download_raw(a)
   expect_identical(attr(got, "gdim"), c(3L, 2L, 5L))
-  want <- .Call(
-    "garry_read_rows",
-    bins,
-    1 * 5 * 4,
-    2 * 5 * 4,
-    PACKAGE = "garry"
-  )
+  # rows 1 and 2 of each slice, as base R reads them
+  want <- unlist(lapply(bins, function(b) {
+    con <- file(b, "rb")
+    on.exit(close(con))
+    seek(con, 1 * 5 * 4)
+    readBin(con, "raw", 2 * 5 * 4)
+  }))
   expect_identical(as.raw(got), want)
   garry:::.gd_drop_inputs()
 
@@ -210,7 +210,7 @@ test_that("a mask task reads through adoption and writes each slice", {
   .ho_expect_deleted(kept$arrays, 1L)
 })
 
-test_that("a device reads through R's heap and gives the same cells", {
+test_that("a device adopts its reads too and gives the same cells", {
   dir <- withr::local_tempdir()
   cube <- array(as.numeric(seq_len(60L)^2), c(3L, 4L, 5L))
   bins <- .ho_bins(dir, "b", cube)
@@ -222,9 +222,9 @@ test_that("a device reads through R's heap and gives the same cells", {
     .exec_device = function(device) "cpu",
     .package = "garry"
   )
-  uploaded <- .ho_run(.ho_band_job("handover-dev", bins, 4L, 5L))
-  expect_identical(as.raw(uploaded), as.raw(adopted))
-  expect_null(kept$arrays)
+  on_device <- .ho_run(.ho_band_job("handover-dev", bins, 4L, 5L))
+  expect_identical(as.raw(on_device), as.raw(adopted))
+  .ho_expect_deleted(kept$arrays, 1L)
 })
 
 test_that("a short read is loud and frees the reads before it", {

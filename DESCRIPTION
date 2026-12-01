@@ -24,7 +24,7 @@ Imports:
     methods,
     mirai,
     mori,
-    pjrt (>= 0.7.0.9100),
+    pjrt (>= 0.7.0.9101),
     rlang,
     stablehlo (>= 0.6.0),
     wk,
