@@ -721,22 +721,51 @@ test_that("a failed run cancels its own tasks and never a broadcast's", {
     garry.placement = "rules"
   )
   garry:::.garry_abi_check(c("garry_read", garry:::.comp_profiles()))
-  # the first read lands at once, so its region's drop goes out while the
-  # rest still read, and queues behind them; the second fails after it
+  # The first read lands at once and its region's drop goes out; the second
+  # read fails once that drop is out. The read daemons hold the drop until
+  # the cancel, so it is in flight at the cancel by construction. With fixed
+  # sleeps it raced the cancel: both reads run on one daemon, which runs the
+  # drop as soon as the second fails, and the host could cancel after that
+  # (under covr 4, and on R-devel CI).
+  dropped <- tempfile()
+  cancelled <- tempfile()
   .daemon_mock(
     "garry_read",
     ".daemon_run_source_shm",
     function(ra, cg, core, key, reg_key, ...) {
       if (grepl("_[cr]2$", reg_key)) {
-        Sys.sleep(0.5)
+        t0 <- Sys.time()
+        while (!file.exists(dropped) && difftime(Sys.time(), t0, units = "secs") < 20) {
+          Sys.sleep(0.02)
+        }
         stop("read bomb on a daemon")
-      }
-      if (!grepl("_[cr]1$", reg_key)) {
-        Sys.sleep(3)
       }
       real(ra, cg, core, key, reg_key, ...)
     },
-    vars = list(real = garry:::.daemon_run_source_shm)
+    vars = list(real = garry:::.daemon_run_source_shm, dropped = dropped)
+  )
+  .daemon_mock(
+    "garry_read",
+    ".daemon_shm_drop",
+    function(keys) {
+      t0 <- Sys.time()
+      while (!file.exists(cancelled) && difftime(Sys.time(), t0, units = "secs") < 20) {
+        Sys.sleep(0.02)
+      }
+      real(keys)
+    },
+    vars = list(real = garry:::.daemon_shm_drop, cancelled = cancelled)
+  )
+  real_send <- garry:::.pool_send
+  testthat::local_mocked_bindings(
+    .pool_send = function(expr, ...) {
+      s <- real_send(expr, ...)
+      if (grepl(".daemon_shm_drop", paste(deparse(expr), collapse = " "), fixed = TRUE)) {
+        file.create(dropped)
+      }
+      s
+    },
+    .package = "garry"
   )
   sent <- .local_sent()
   hs <- function(kind) lapply(sent(kind), `[[`, "h")
@@ -748,6 +777,7 @@ test_that("a failed run cancels its own tasks and never a broadcast's", {
       open <- vapply(hs("broadcast"), mirai::unresolved, logical(1))
       open_casts <<- max(open_casts, sum(open))
       stopped <<- c(stopped, if (is.list(x)) x else list(x))
+      file.create(cancelled)
       real_stop(x)
     },
     .package = "mirai"

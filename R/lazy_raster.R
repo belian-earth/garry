@@ -656,6 +656,15 @@ band_sel <- function(x, sel) .axis_sel(x, "band", sel)
   LazyRaster(graph = x@graph, node_id = id, grid = grid)
 }
 
+# Registers `fun` as the method of `generic` for `signature`, by a call.
+# `method(op, sig) <- fun` rebinds `op`, and from S7 1.0 to a placeholder
+# when the generic is another package's (base's operators too), so a later
+# method made in the same loop would capture the placeholder.
+.s7_register <- function(generic, signature, fun) {
+  S7::`method<-`(generic, signature, value = fun)
+  invisible()
+}
+
 # S7 registers methods on the base arithmetic generics via double dispatch.
 # We register each for (LazyRaster, LazyRaster) and the scalar mixes. / and
 # ^ promote to float (R's semantics: int^int is double); %% keeps the input
@@ -663,32 +672,45 @@ band_sel <- function(x, sel) .axis_sel(x, "band", sel)
 for (op_name in c("+", "-", "*", "/", "^", "%%")) {
   op_fn <- get(op_name, envir = baseenv())
   is_div <- op_name %in% c("/", "^")
-  S7::method(op_fn, list(LazyRaster, LazyRaster)) <-
+  .s7_register(
+    op_fn,
+    list(LazyRaster, LazyRaster),
     local({
       f <- op_fn
       d <- is_div
       function(e1, e2) .lazy_binop(e1, e2, f, divide = d)
     })
-  S7::method(op_fn, list(LazyRaster, S7::class_numeric)) <-
+  )
+  .s7_register(
+    op_fn,
+    list(LazyRaster, S7::class_numeric),
     local({
       f <- op_fn
       d <- is_div
       function(e1, e2) .lazy_scalar_op(e1, e2, f, FALSE, divide = d)
     })
-  S7::method(op_fn, list(S7::class_numeric, LazyRaster)) <-
+  )
+  .s7_register(
+    op_fn,
+    list(S7::class_numeric, LazyRaster),
     local({
       f <- op_fn
       d <- is_div
       function(e1, e2) .lazy_scalar_op(e2, e1, f, TRUE, divide = d)
     })
+  )
 }
 
 # Logical scalars combine as 0/1, like comparisons' masks.
 for (op_name in c("+", "-", "*", "/", "^", "%%", ">", "<", ">=", "<=", "==", "!=")) {
   local({
     f <- get(op_name, envir = baseenv())
-    S7::method(f, list(LazyRaster, S7::class_logical)) <- function(e1, e2) f(e1, as.integer(e2))
-    S7::method(f, list(S7::class_logical, LazyRaster)) <- function(e1, e2) f(as.integer(e1), e2)
+    .s7_register(f, list(LazyRaster, S7::class_logical), function(e1, e2) {
+      f(e1, as.integer(e2))
+    })
+    .s7_register(f, list(S7::class_logical, LazyRaster), function(e1, e2) {
+      f(as.integer(e1), e2)
+    })
   })
 }
 
@@ -746,9 +768,11 @@ for (op_name in c("&", "|")) {
       out <- g_ifelse(g_is_nodata(x), NaN, out)
       g_ifelse(g_is_nodata(y), NaN, out)
     }
-    gen <- get(op_name, envir = baseenv())
-    S7::method(gen, list(LazyRaster, LazyRaster)) <-
+    .s7_register(
+      get(op_name, envir = baseenv()),
+      list(LazyRaster, LazyRaster),
       function(e1, e2) .lazy_binop(e1, e2, combine, dtype = "f32")
+    )
   })
 }
 
@@ -776,7 +800,9 @@ for (op_name in c("&", "|")) {
 }
 for (op_name in c(">", "<", ">=", "<=", "==", "!=")) {
   op_fn <- get(op_name, envir = baseenv())
-  S7::method(op_fn, list(LazyRaster, LazyRaster)) <-
+  .s7_register(
+    op_fn,
+    list(LazyRaster, LazyRaster),
     local({
       f <- op_fn
       function(e1, e2) {
@@ -788,7 +814,10 @@ for (op_name in c(">", "<", ">=", "<=", "==", "!=")) {
         )
       }
     })
-  S7::method(op_fn, list(LazyRaster, S7::class_numeric)) <-
+  )
+  .s7_register(
+    op_fn,
+    list(LazyRaster, S7::class_numeric),
     local({
       f <- op_fn
       function(e1, e2) {
@@ -801,7 +830,10 @@ for (op_name in c(">", "<", ">=", "<=", "==", "!=")) {
         )
       }
     })
-  S7::method(op_fn, list(S7::class_numeric, LazyRaster)) <-
+  )
+  .s7_register(
+    op_fn,
+    list(S7::class_numeric, LazyRaster),
     local({
       f <- op_fn
       function(e1, e2) {
@@ -814,6 +846,7 @@ for (op_name in c(">", "<", ">=", "<=", "==", "!=")) {
         )
       }
     })
+  )
 }
 
 # Math group generic (sqrt, log, exp, abs, floor, sin, ...): one

@@ -198,10 +198,15 @@ NULL
 # closures (body and attributes) and attributes, never environments: a
 # namespace crosses by name, and any other environment is the caller's
 # own. Every S7 instance carries its class, so a class is stripped once
-# and kept by name for as long as it is the same class.
+# and kept by name for as long as it is the same class. The one
+# environment walked is S7's class reference (S7 >= 1.0), through which
+# an instance carries its class.
 .unsrc <- function(x) {
-  if (is.null(x) || is.environment(x) || is.symbol(x) || is.primitive(x)) {
+  if (is.null(x) || is.symbol(x) || is.primitive(x)) {
     return(NULL)
+  }
+  if (is.environment(x)) {
+    return(if (inherits(x, "S7_class_ref")) .unsrc_class_ref(x))
   }
   key <- NULL
   if (inherits(x, "S7_class")) {
@@ -244,9 +249,45 @@ NULL
     }
   }
   if (!is.null(key)) {
+    y <- .unsrc_rebind(x, y)
     memo[[key]] <- list(x = x, y = y)
   }
   y
+}
+
+# From S7 1.0 an instance holds its class through a reference, an
+# environment whose `class` is the class; the class and its constructor
+# are closures of an environment binding that same reference as
+# `.S7_class_ref`. A stripped class gets a stripped twin of both, else its
+# closures and its instances lead back to the original and its srcrefs.
+.unsrc_rebind <- function(x, y) {
+  e <- environment(x)
+  if (is.null(y) || !exists(".S7_class_ref", envir = e, inherits = FALSE)) {
+    return(y)
+  }
+  e2 <- list2env(as.list(e, all.names = TRUE), parent = parent.env(e))
+  ref <- new.env(parent = emptyenv())
+  class(ref) <- class(e$.S7_class_ref)
+  environment(y) <- e2
+  ctor <- attr(y, "constructor", exact = TRUE)
+  if (is.function(ctor) && identical(environment(ctor), e)) {
+    environment(ctor) <- e2
+    attr(y, "constructor") <- ctor
+  }
+  ref$class <- y
+  e2$.S7_class_ref <- ref
+  y
+}
+
+# The stripped twin of an S7 class reference, or NULL when its class
+# carries no srcrefs.
+.unsrc_class_ref <- function(ref) {
+  cls <- get0("class", envir = ref, inherits = FALSE)
+  y <- if (inherits(cls, "S7_class")) .unsrc(cls)
+  if (is.null(y)) {
+    return(NULL)
+  }
+  get(".S7_class_ref", envir = environment(y), inherits = FALSE)
 }
 
 # `x` with its srcref attributes dropped and the others stripped, or NULL

@@ -14,8 +14,8 @@ Roxygen: list(markdown = TRUE)
 Depends:
     R (>= 4.4.0)
 Imports:
-    S7,
-    anvl (>= 0.5.1),
+    S7 (>= 1.0.0),
+    anvl (>= 0.6.0),
     cli,
     codetools,
     gdalraster (>= 2.7.0),
@@ -24,9 +24,9 @@ Imports:
     methods,
     mirai,
     mori,
-    pjrt (>= 0.6.0.9100),
+    pjrt (>= 0.7.0.9100),
     rlang,
-    stablehlo (>= 0.5.0),
+    stablehlo (>= 0.6.0),
     wk,
     yyjsonr (>= 0.1.18)
 Remotes:
