@@ -2,6 +2,14 @@
 
 ## Breaking changes
 
+* garry needs anvl 0.6.0, stablehlo 0.6.0, S7 1.0.0 and belian-earth's pjrt
+  build 0.7.0.9100, which is pjrt 0.7.0 with `pjrt_buffer_delete()` and
+  `pjrt_buffer_adopt()`. anvl 0.6.0 needs pjrt 0.7.0, so the 0.6.0.9100 build
+  could no longer be installed beside it and the dependency solve failed.
+  stablehlo 0.6.0 prints f32 constants exactly: a constant that did not
+  round-trip from its R double used to land one f32 away, which moved an
+  interpolated lookup by one step in 0.006 to 0.3 % of Int16 cells. garry's
+  test suite passes unchanged on this stack.
 * `geomedian()`, `medoid()` and custom reducers declaring `f32` over a band stack
   of time stacks take the direct route, so warped cells move. On small HLS a warped geomedian
   moved by a median of 0.22 DN, p99 12 DN and at most 1,277 DN, with the same NaN
