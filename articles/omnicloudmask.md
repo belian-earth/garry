@@ -75,7 +75,7 @@ path to keep or reuse them. From here on, nothing touches the network.
 ``` r
 
 ds <- materialise(remote)
-#> materialising to '
+#> materialising to '/tmp/RtmpbVMATV/materialise-3126ef177c0ed8'
 #> (session-temporary)
 ds
 #> ── <LazyDataset> ──────────────────────────────────────────────

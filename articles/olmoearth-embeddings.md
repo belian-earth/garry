@@ -75,7 +75,7 @@ bytes read.
 
 oe <- lazy_dataset(store, grid, bands = 1:64)
 #> Reading 3 of the 60 "embeddings" arrays of
-#> '
+#> 'https://data.source.coop/olmoearth/olmoearth-v1-3-embeddings/embeddings.zarr':
 #> "/utm10/embeddings", "/utm12/embeddings", and
 #> "/utm11/embeddings".
 oe
@@ -256,7 +256,7 @@ National Grid:
 london <- grid_spec("EPSG:27700", c(528900, 172400, 548900, 182400), res = 10)
 zones <- lazy_dataset(store, london, bands = 1:64)
 #> Reading 2 of the 60 "embeddings" arrays of
-#> '
+#> 'https://data.source.coop/olmoearth/olmoearth-v1-3-embeddings/embeddings.zarr':
 #> "/utm30/embeddings" and "/utm31/embeddings".
 ```
 

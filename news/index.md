@@ -4,6 +4,15 @@
 
 ### Breaking changes
 
+- garry needs anvl 0.6.0, stablehlo 0.6.0, S7 1.0.0 and belian-earth’s
+  pjrt build 0.7.0.9100, which is pjrt 0.7.0 with `pjrt_buffer_delete()`
+  and `pjrt_buffer_adopt()`. anvl 0.6.0 needs pjrt 0.7.0, so the
+  0.6.0.9100 build could no longer be installed beside it and the
+  dependency solve failed. stablehlo 0.6.0 prints f32 constants exactly:
+  a constant that did not round-trip from its R double used to land one
+  f32 away, which moved an interpolated lookup by one step in 0.006 to
+  0.3 % of Int16 cells. garry’s test suite passes unchanged on this
+  stack.
 - [`geomedian()`](https://belian-earth.github.io/garry/reference/geomedian.md),
   [`medoid()`](https://belian-earth.github.io/garry/reference/medoid.md)
   and custom reducers declaring `f32` over a band stack of time stacks
@@ -538,6 +547,28 @@
   to 1.6 s, with identical results.
 
 ### Bug fixes
+
+- garry works with S7 1.0.0 and needs it. Under S7 1.0.0,
+  `method(op, sig) <- f` rebinds `op` to a placeholder when the generic
+  is another package’s, so the second and third methods each operator
+  loop registered called the placeholder: 238 of 11,120 test
+  expectations failed with `could not find function "op"`. Between a
+  raster and a number or logical scalar, either way round, `*`, `/`,
+  `^`, `%%` and the comparisons failed (`+` and `-` are S3 methods and
+  held), and so did a dataset’s arithmetic with a number. Those methods
+  are now registered by a call. S7 1.0.0 also keeps an object’s class
+  behind a reference, which the srcref stripping below did not follow: a
+  `GridSpec` sent to a daemon with garry’s source kept weighed 4.7 MB
+  again, and now weighs 24 kB. `.onLoad()` calls `S7_on_load()`,
+  `.onUnload()` calls `S7_on_unload()`, and `S7_on_build()` drops the
+  placeholders from garry’s namespace.
+
+- Under covr 4, daemons load the plain garry again, not covr’s
+  instrumented copy. garry told covr’s library apart by the
+  `covr:::save_trace` hook covr 3 wrote into the package’s load script.
+  covr 4.0 dropped that call, so daemons loaded the instrumented garry,
+  and under covr 4.1.0 a pool-quiesce timing test failed 2 of 4 runs, as
+  on CI. Any `covr:::` hook now marks the library.
 
 - garry sizes and pins its pools to the CPUs this process may use, not
   the whole machine. On Linux these are the process’s affinity list,

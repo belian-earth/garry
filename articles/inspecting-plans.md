@@ -20,7 +20,7 @@ ready-made `Plan`.
 ``` r
 
 library(garry)
-#> garry: GDAL 3.11.4 "Eganville", released 2025/09/04
+#> garry: GDAL 3.12.2 "Chicoutimi", released 2026/02/03
 ```
 
 ## A first plan
