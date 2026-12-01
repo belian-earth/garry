@@ -706,19 +706,6 @@ static const char *read_rows_to(unsigned char *p, SEXP paths, double off, double
   return NULL;
 }
 
-/* The same run of bytes from each file, end to end in one raw vector. A cube
- * read this way is built once, where joining per-file reads holds it twice. */
-SEXP garry_read_rows(SEXP paths, SEXP offset, SEXP bytes) {
-  double len = Rf_asReal(bytes);
-  SEXP out = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (XLENGTH(paths) * len)));
-  const char *why = read_rows_to(RAW(out), paths, Rf_asReal(offset), len);
-  if (why != NULL) {
-    Rf_error("%s", why);
-  }
-  UNPROTECT(1);
-  return out;
-}
-
 /* Memory for a buffer to adopt: 64-byte aligned, with malloc()'s own pointer
  * and the block's size stored just ahead of it. posix_memalign() does not
  * exist on Windows. mem_release() runs on an XLA thread, so it touches nothing
@@ -925,7 +912,6 @@ static const R_CallMethodDef CallEntries[] = {
   {"garry_plane_addr", (DL_FUNC) &garry_plane_addr, 1},
   {"garry_plane_write", (DL_FUNC) &garry_plane_write, 2},
   {"garry_bin_nan", (DL_FUNC) &garry_bin_nan, 2},
-  {"garry_read_rows", (DL_FUNC) &garry_read_rows, 3},
   {"garry_read_rows_aligned", (DL_FUNC) &garry_read_rows_aligned, 3},
   {"garry_mem_release", (DL_FUNC) &garry_mem_release, 0},
   {"garry_mem_live", (DL_FUNC) &garry_mem_live, 0},
