@@ -428,6 +428,14 @@
 
 ## Bug fixes
 
+* A quantized write of an `f64` raster quantizes its doubles. A chunk that
+  reached the host as an R array went back to the device as `f32` before
+  `scale` and `offset` were applied, so a plan declared `f64` was written from
+  narrowed values where a daemon quantized the same plan from the doubles: of
+  3,500 values up to 50,000 written as `i32` at `scale = 0.1`, 45 landed one
+  step away. The host now uploads at the float dtype that holds the sink's,
+  `f64` for `f64`, `i32` and wider.
+
 * garry works with S7 1.0.0 and needs it. Under S7 1.0.0, `method(op, sig) <- f`
   rebinds `op` to a placeholder when the generic is another package's, so the
   second and third methods each operator loop registered called the placeholder:

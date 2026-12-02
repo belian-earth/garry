@@ -1011,7 +1011,7 @@ garry_last_route <- function() .garry_state$route
   }
   on.exit(try(ds$close(), silent = TRUE), add = TRUE)
   .read_only_each(p, spec, function(v, y_off, x_off, k) {
-    v <- .exec_quantize_value(v, wq)
+    v <- .exec_quantize_value(v, wq, sink@grid@dtype)
     for (b in seq_len(spec$nb[[k]])) {
       gdal_write_window(
         ds,
