@@ -906,6 +906,10 @@ SEXP garry_bin_nan(SEXP path, SEXP sentinel) {
   return R_NilValue;
 }
 
+/* src/adopt.c */
+SEXP garry_pjrt_adopt(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+void garry_pjrt_init(void);
+
 static const R_CallMethodDef CallEntries[] = {
   {"garry_join_bands", (DL_FUNC) &garry_join_bands, 4},
   {"garry_plane_new", (DL_FUNC) &garry_plane_new, 1},
@@ -914,6 +918,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"garry_bin_nan", (DL_FUNC) &garry_bin_nan, 2},
   {"garry_read_rows_aligned", (DL_FUNC) &garry_read_rows_aligned, 3},
   {"garry_mem_release", (DL_FUNC) &garry_mem_release, 0},
+  {"garry_pjrt_adopt", (DL_FUNC) &garry_pjrt_adopt, 7},
   {"garry_mem_live", (DL_FUNC) &garry_mem_live, 0},
   {"garry_write_parts", (DL_FUNC) &garry_write_parts, 2},
   {"garry_coarsen_into", (DL_FUNC) &garry_coarsen_into, 5},
@@ -938,4 +943,5 @@ static const R_CallMethodDef CallEntries[] = {
 void R_init_garry(DllInfo *dll) {
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
+  garry_pjrt_init();
 }

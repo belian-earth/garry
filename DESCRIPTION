@@ -24,15 +24,17 @@ Imports:
     methods,
     mirai,
     mori,
-    pjrt (>= 0.7.0.9101),
+    pjrt (>= 0.7.0.9102),
     rlang,
     stablehlo (>= 0.6.0),
     wk,
     yyjsonr (>= 0.1.18)
 Remotes:
-    belian-earth/pjrt@buffer-handover
+    belian-earth/pjrt@c-interface-0.7
 Additional_repositories:
     https://r-xla.r-universe.dev
+LinkingTo:
+    pjrt
 Suggests:
     htmltools,
     htmlwidgets,
