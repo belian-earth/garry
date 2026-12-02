@@ -110,8 +110,11 @@ plan_reads <- function(x, tiles = FALSE, distributed = garry_daemons_set()) {
   .plan_reads_tiles(out)
 }
 
-# The windows of one read stage, as plan_reads() rows.
-.plan_stage_reads <- function(graph, s) {
+# The windows of one read stage, as plan_reads() rows. `by_block` gives a
+# warp the source windows of its warped VRT's whole blocks under each window:
+# a read warps those blocks (.gdal_read_warped()), and a range fetch must
+# cover the tiles they read.
+.plan_stage_reads <- function(graph, s, by_block = FALSE) {
   node <- graph_get(graph, s@members[[1L]])
   warp <- s@kind == "warp"
   snode <- if (warp) graph_get(graph, node@parents[[1L]]) else node
@@ -160,7 +163,7 @@ plan_reads <- function(x, tiles = FALSE, distributed = garry_daemons_set()) {
         desc
       ),
       warp = {
-        b <- .gdal_warp_src_window(vrt, desc, win)
+        b <- .gdal_warp_src_window(vrt, desc, if (by_block) .plan_vrt_blocks(vrt, win) else win)
         if (is.null(b)) rep(NA_real_, 4L) else c(b[[1L]], b[[2L]], b[[3L]] - b[[1L]] + 1, b[[4L]] - b[[2L]] + 1)
       },
       rep(NA_real_, 4L)
@@ -191,6 +194,17 @@ plan_reads <- function(x, tiles = FALSE, distributed = garry_daemons_set()) {
     tile_y_size = m[, 15L],
     stringsAsFactors = FALSE
   )
+}
+
+# Window `win` c(x_off, y_off, x_size, y_size) of dataset `ds` grown to whole
+# blocks of its first band, clipped to the dataset.
+.plan_vrt_blocks <- function(ds, win) {
+  bs <- ds$getBlockSize(1L)
+  x0 <- floor(win[[1L]] / bs[[1L]]) * bs[[1L]]
+  y0 <- floor(win[[2L]] / bs[[2L]]) * bs[[2L]]
+  x1 <- min(ds$getRasterXSize(), ceiling((win[[1L]] + win[[3L]]) / bs[[1L]]) * bs[[1L]])
+  y1 <- min(ds$getRasterYSize(), ceiling((win[[2L]] + win[[4L]]) / bs[[2L]]) * bs[[2L]])
+  c(x0, y0, x1 - x0, y1 - y0)
 }
 
 # How a read stage reads its source (.stage_read_args() `ra`).

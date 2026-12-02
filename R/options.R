@@ -245,11 +245,13 @@
   # locally: a remote warped read is ~74% sequential network wait, so many
   # tiny fetches saturate the link where few big warped reads cannot.
   # "direct" reads remote mosaics directly; "force" fetches even local
-  # sources (testing; staging slow filesystems).
+  # sources (testing; staging slow filesystems). Unless "direct", a read of
+  # one remote COG fetches its byte ranges first too, and reads a local
+  # mirror of the file (fetch_ranges.R).
   fetch = list(
     default = "auto",
     tier = "user",
-    desc = "fetch/assemble split for GTI sources",
+    desc = "fetch remote sources' bytes before reading them: GTI windows and COG byte ranges",
     check = .opt_choice("auto", "direct", "force")
   ),
   # GDAL-direct temporal-composite route. When the plan is an eligible

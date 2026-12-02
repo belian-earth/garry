@@ -88,6 +88,7 @@ Collate:
     'ocm_weights.R'
     'placement.R'
     'plan_reads.R'
+    'fetch_ranges.R'
     'plan_view.R'
     'preview.R'
     'program.R'

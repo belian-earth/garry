@@ -692,6 +692,18 @@ NULL
   TRUE
 }
 
+# Daemon task body of a range fetch (fetch_ranges.R): ranges `offset` of
+# `size` bytes of remote file `src`, read in one call into local file `blob`.
+.daemon_fetch_ranges <- function(src, blob, offset, size) {
+  .gdal_with_retry(
+    function() gdal_fetch_ranges(src, blob, offset, size),
+    what = "fetch",
+    src = src
+  )
+  .garry_malloc_trim()
+  TRUE
+}
+
 #' Daemon task body: run one jitted stage closure on shared-memory
 #' inputs.
 #'

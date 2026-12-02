@@ -751,14 +751,15 @@ garry_last_route <- function() .garry_state$route
   }
   # Remote mosaics the scheduler fetches (each item's window downloaded
   # to a local file in parallel, then read locally) beat chunk reads
-  # straight from the remote, so they stay with the scheduler.
+  # straight from the remote, so they stay with the scheduler, as do
+  # remote COGs whose byte ranges it fetches (fetch_ranges.R).
   if (distributed) {
     for (s in read_stage) {
-      if (s@kind != "source_read") {
-        next
-      }
       a <- .stage_read_args(graph, s)
-      if (.read_would_fetch(a$path, a$open_options)) {
+      if (s@kind == "source_read" && .read_would_fetch(a$path, a$open_options)) {
+        return(NULL)
+      }
+      if (.read_would_fetch_ranges(graph, s, a)) {
         return(NULL)
       }
     }

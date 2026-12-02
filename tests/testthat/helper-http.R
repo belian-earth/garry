@@ -1,6 +1,6 @@
 # A local range-serving HTTP server for files in `root` that logs every
-# request's method, path and Authorization header (one tab-separated line
-# each; "-" when absent) to `log`. HEAD replies carry no length, so callers
+# request's method, path, Authorization and Range headers (one
+# tab-separated line each; "-" when absent) to `log`. HEAD replies carry no length, so callers
 # set CPL_VSIL_CURL_USE_HEAD=NO and GDAL sizes files with a ranged GET.
 .http_log_server <- function(root, env = parent.frame()) {
   testthat::skip_if_not_installed("webfakes")
@@ -12,7 +12,8 @@
   app$all(webfakes::new_regexp("^/(?<file>[^/]+)$"), function(req, res) {
     cat(
       req$method, "\t", req$params$file, "\t",
-      req$get_header("Authorization") %||% "-", "\n",
+      req$get_header("Authorization") %||% "-", "\t",
+      req$get_header("Range") %||% "-", "\n",
       sep = "", file = req$app$locals$log, append = TRUE
     )
     p <- file.path(req$app$locals$root, req$params$file)
@@ -48,9 +49,12 @@
     log = function() {
       l <- readLines(log)
       if (!length(l)) {
-        return(data.frame(method = character(0), file = character(0), auth = character(0)))
+        return(data.frame(
+          method = character(0), file = character(0), auth = character(0),
+          range = character(0)
+        ))
       }
-      utils::read.table(text = l, sep = "\t", col.names = c("method", "file", "auth"),
+      utils::read.table(text = l, sep = "\t", col.names = c("method", "file", "auth", "range"),
                         quote = "", comment.char = "")
     },
     clear = function() writeLines(character(0), log)

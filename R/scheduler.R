@@ -794,6 +794,17 @@ execute_plan_mirai <- function(
     add = TRUE
   )
 
+  # The run's fetch directory on tmpfs, made on first use. Private: a
+  # mirror's XML names its remote file, a signed URL's token included.
+  use_fetch_root <- function() {
+    if (is.null(fetch_root)) {
+      base <- if (dir.exists("/dev/shm")) "/dev/shm" else tempdir()
+      fetch_root <<- file.path(base, .glue("garry-fetch-{run_id}"))
+      dir.create(fetch_root, mode = "0700")
+    }
+    fetch_root
+  }
+
   prepare_fetch <- function(rpath, roo, grid) {
     ix <- .fetch_index(rpath, fetch_mode)
     if (is.null(ix)) {
@@ -805,11 +816,7 @@ execute_plan_mirai <- function(
       meta <- ix$meta
       ent <- meta$entries
       do_fetch <- ix$fetch
-      if (is.null(fetch_root)) {
-        base <- if (dir.exists("/dev/shm")) "/dev/shm" else tempdir()
-        fetch_root <<- file.path(base, .glue("garry-fetch-{run_id}"))
-        dir.create(fetch_root)
-      }
+      use_fetch_root()
       fetch_n_idx <<- fetch_n_idx + 1L
       sub <- file.path(fetch_root, .glue("i{fetch_n_idx}"))
       dir.create(sub)
@@ -881,6 +888,59 @@ execute_plan_mirai <- function(
       })
     }
     list(deps = keys, local = st$local, files = st$dst[rows])
+  }
+
+  # Range fetch of a remote COG's bytes for read stage `s` (fetch_ranges.R):
+  # fetch tasks on the read pool write the planned ranges to blobs, and the
+  # stage reads a sparse mirror of the file over them. NULL for a stage that
+  # reads otherwise. The first fetch task to launch writes the mirror's XML,
+  # whose gaps read the remote file, with a URL signed at that time.
+  prepare_fetch_ranges <- function(s, ra) {
+    fr <- .fetch_ranges_plan(graph, s, ra)
+    if (is.null(fr)) {
+      return(NULL)
+    }
+    dir <- file.path(use_fetch_root(), .glue("s{s@id}"))
+    dir.create(dir)
+    name <- basename(sub("[?#].*$", "", fr$file))
+    xml <- file.path(dir, if (nzchar(name)) name else "source.tif")
+    pieces <- .fetch_ranges_pieces(fr$start, fr$end)
+    ntask <- max(pieces$task)
+    blobs <- file.path(dir, .glue("b{seq_len(ntask)}.bytes"))
+    keys <- .glue("fr{s@id}_{seq_len(ntask)}")
+    file <- fr$file
+    size <- fr$size
+    xml_written <- FALSE
+    for (k in seq_len(ntask)) {
+      local({
+        sel <- pieces$task == k
+        off <- pieces$start[sel]
+        len <- pieces$end[sel] - pieces$start[sel]
+        blob <- blobs[[k]]
+        add_task(keys[[k]], character(0), "read", prio = 1L, launch = function(prof) {
+          src <- unname(.mpc_resign(file))
+          if (!xml_written) {
+            writeLines(.fetch_ranges_xml(src, size, pieces, blobs), xml)
+            xml_written <<- TRUE
+          }
+          .task_mirai(
+            quote(asNamespace("garry")$.daemon_fetch_ranges(src, blob, off, len)),
+            src = src,
+            blob = blob,
+            off = off,
+            len = len,
+            .compute = prof,
+            .timed = tl$timed
+          )
+        })
+      })
+    }
+    vrt <- file.path(dir, "warp.vrt")
+    list(
+      deps = keys,
+      ra = .fetch_ranges_rewrite(ra, fr$route, file, paste0("/vsisparse/", xml), vrt),
+      files = c(xml, blobs, if (fr$route == "warp") vrt)
+    )
   }
 
   sc <- .placement_scan(plan)
@@ -1169,7 +1229,28 @@ execute_plan_mirai <- function(
       # A FUSED read's kernel working set rides the in-flight compute
       # byte budget (see comp_ok): the placement pass estimated it.
       task_mb_read <- if (!is.null(fspec)) fspec$ws_mb else 0
-      if (s@kind == "source_read") {
+      fr <- prepare_fetch_ranges(s, ra)
+      if (!is.null(fr)) {
+        # Reads of a fetched stage open its local mirror: local CPU, on
+        # the compute pool as a fetched mosaic's assembles are (below), so
+        # the read pool fetches the next files while they decode.
+        fetch_deps <- fr$deps
+        ra <- fr$ra
+        fetch_files_of[[.key(s@id)]] <- fr$files
+        for (ff in fr$files) {
+          fetch_holders[[ff]] <- (fetch_holders[[ff]] %||% 0L) + 1L
+        }
+        read_pool <- "comp"
+        task_mb_read <- max(
+          task_mb_read,
+          prod(pmin(
+            as.numeric(s@chunks@chunk_dim),
+            as.numeric(s@grid@dims[c("x", "y")])
+          )) *
+            24 /
+            2^20
+        )
+      } else if (s@kind == "source_read") {
         fp <- prepare_fetch(ra$path, ra$open_options, s@grid)
         if (!is.null(fp)) {
           fetch_deps <- fp$deps

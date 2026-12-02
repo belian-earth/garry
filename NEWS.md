@@ -217,6 +217,19 @@
 
 ## Performance
 
+* A read or warp of a remote COG fetches the bytes its windows read before
+  they read them (#57). The plan lists the file's header and the tiles each
+  window takes; read tasks fetch those ranges into local blobs, each in one
+  call that GDAL requests in parallel, and the stage reads a sparse mirror of
+  the file whose gaps read the remote file. A byte the plan missed costs a
+  round trip, never a wrong value. The fetch runs on the read pool, the reads
+  on the compute pool, so decoding overlaps fetching. On two CPUs, ten days of
+  MUR SST onto a polar grid took 8.8 to 11.0 s against 15.3 to 16.2 s on two
+  readers, 5.7 to 6.7 s against 9.0 to 9.4 s on eight, and 5.0 s against 7.6 s
+  on eight readers and two compute daemons, with identical cells. It needs
+  gdalraster's `VSIFile$read_ranges()`; without it, or with
+  `garry.fetch = "direct"`, reads go to the remote file as before.
+
 * A warp of one remote file, or of a local VRT of remote files, fetches a
   window's source tiles in a few batched reads where its blocks would fetch
   them piecemeal. Each 512 x 128 block of the warped VRT was a source read of

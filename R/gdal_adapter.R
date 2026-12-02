@@ -1080,7 +1080,8 @@ gdal_tile_bytes <- function(path, band, tx, ty, open_options = character(0)) {
 # remote or virtual path. A cached handle whose file changed since it was
 # opened would serve the old pixels from its block cache.
 .gdal_local_stamp <- function(path) {
-  p <- sub("^GTI:", "", path)
+  # a sparse mirror (fetch_ranges.R) is stamped by its XML
+  p <- sub("^(GTI:|/vsisparse/)", "", path)
   if (.gdal_is_remote(p) || !file.exists(p)) {
     return(NULL)
   }
@@ -4486,6 +4487,95 @@ gdal_fetch_window <- function(
     )
   )
   invisible(TRUE)
+}
+
+# Can a range fetch mirror remote file `path` (fetch_ranges.R)? It must be a
+# GTiff in COG layout as GDAL judges it: every IFD before the tile data, and
+# each level's tiles in row order. It must also be one file with no sidecar.
+# And gdalraster must read byte ranges in one call (VSIFile$read_ranges()).
+gdal_cog_fetchable <- function(path, open_options = character(0)) {
+  if (!.gdal_is_remote(path) || !"read_ranges" %in% names(gdalraster::VSIFile@methods)) {
+    return(FALSE)
+  }
+  ds <- .gdal_probe(path, open_options)
+  identical(ds$getDriverShortName(), "GTiff") &&
+    identical(ds$getMetadataItem(0L, "LAYOUT", "IMAGE_STRUCTURE"), "COG") &&
+    length(ds$getFileList()) == 1L
+}
+
+# The bytes [start, end) GDAL's GTiff reads for tiles (tx, ty) of band `band`
+# of a COG, one row per tile that holds data. GTiff fetches a run of tiles in
+# one call (GTiffDataset::CacheMultiRange()). In a file the COG driver wrote,
+# each tile's range starts at its 4-byte size leader and ends where the next
+# tile in file order starts. That takes in the tile's trailer, an interleaved
+# mask tile and the next leader. The last tile, and one before an empty tile,
+# end 8 bytes past their data: the trailer and a leader. A COG without leaders
+# reads its tiles' own bytes, which these ranges hold.
+gdal_cog_tile_ranges <- function(path, band, tx, ty, open_options = character(0)) {
+  ds <- .gdal_probe(path, open_options)
+  bs <- ds$getBlockSize(band)
+  ntx <- ceiling(ds$getRasterXSize() / bs[[1L]])
+  nty <- ceiling(ds$getRasterYSize() / bs[[2L]])
+  at <- gdal_tile_bytes(path, band, tx, ty, open_options)
+  wrap <- tx + 1 >= ntx
+  nx <- ifelse(wrap, 0, tx + 1)
+  ny <- ifelse(wrap, ty + 1, ty)
+  nxt <- rep(NA_real_, length(tx))
+  has <- ny < nty
+  if (any(has)) {
+    nxt[has] <- gdal_tile_bytes(path, band, nx[has], ny[has], open_options)$offset
+  }
+  keep <- !is.na(at$offset) & at$offset > 0
+  end <- ifelse(!is.na(nxt) & nxt > at$offset, nxt, at$offset + at$length + 8)
+  data.frame(start = at$offset[keep] - 4, end = end[keep])
+}
+
+# Where a COG's tile data starts, or NA where no level's first tile holds
+# data. The bytes before it hold everything an open and its tile lookups read:
+# the IFDs and every level's tile offsets and sizes. COG layout writes each
+# level's tiles in row order from its first, so the least first-tile offset
+# over levels and bands, less its leader, is the start.
+gdal_cog_data_start <- function(path, open_options = character(0)) {
+  ds <- .gdal_probe(path, open_options)
+  nb <- ds$getRasterCount()
+  levels <- c(
+    list(open_options),
+    lapply(seq_len(ds$getOverviewCount(1L)) - 1L, function(k) {
+      c(open_options, .glue("OVERVIEW_LEVEL={k} only"))
+    })
+  )
+  first <- unlist(lapply(levels, function(oo) {
+    unlist(lapply(seq_len(nb), function(b) gdal_tile_bytes(path, b, 0, 0, oo)$offset))
+  }))
+  first <- first[!is.na(first) & first > 0]
+  if (length(first)) min(first) - 4 else NA_real_
+}
+
+# Size in bytes of file `path`, a remote one included (a HEAD request, or
+# none where GDAL holds its properties from an open).
+gdal_file_size <- function(path) {
+  as.numeric(gdalraster::vsi_stat(.gdal_href(path), "size"))
+}
+
+# Read the byte ranges at `offset` of `size` bytes from remote file `src` in
+# one call and write them, one after another, to local file `blob`, the bytes
+# a sparse mirror maps (fetch_ranges.R). GDAL requests a remote file's ranges
+# together (VSIFReadMultiRangeL()).
+gdal_fetch_ranges <- function(src, blob, offset, size) {
+  f <- methods::new(gdalraster::VSIFile, .gdal_href(src))
+  on.exit(f$close())
+  got <- f$read_ranges(offset, size)
+  if (is.null(got)) {
+    where <- .url_scrub(src)
+    n <- length(offset)
+    cli::cli_abort("Reading {n} byte range{?s} failed: {.path {where}}.")
+  }
+  con <- file(blob, "wb")
+  on.exit(close(con), add = TRUE)
+  for (r in got) {
+    writeBin(r, con)
+  }
+  invisible(sum(lengths(got)))
 }
 
 #' Build GTI open options pinning a target grid and slice filter.
