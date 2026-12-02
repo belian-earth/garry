@@ -125,6 +125,36 @@ test_that("multi-export list form writes one file per sink (dir and cog)", {
   db$close()
 })
 
+test_that("an f64 raster is quantized from its doubles, on the host and on the pools", {
+  # values f32 cannot hold: at 5e4 a float is 0.004 apart, so a tenth of
+  # them would round to another step of 0.1 once narrowed
+  set.seed(5)
+  v <- matrix(runif(70 * 50, 0, 50000), 50, 70)
+  f <- tempfile(fileext = ".tif")
+  ds <- gdalraster::create("GTiff", f, 70, 50, 1, "Float64", return_obj = TRUE)
+  ds$setGeoTransform(c(0, 10, 0, 500, 0, -10))
+  ds$setProjection(gdalraster::srs_to_wkt("EPSG:3857"))
+  ds$write(1, 0, 0, 70, 50, as.numeric(t(v)))
+  ds$close()
+  want <- matrix(as.integer(round(v / 0.1)), 50, 70)
+  expect_gt(sum(round(as.numeric(g_download(g_upload(v, "f32"))) / 0.1) != want), 10)
+  dn <- function(p) {
+    d <- methods::new(gdalraster::GDALRaster, p)
+    on.exit(d$close())
+    matrix(d$read(1L, 0L, 0L, 70L, 50L, 70L, 50L), 50L, 70L, byrow = TRUE)
+  }
+  a <- lazy_source(f)
+  expect_identical(a@grid@dtype, "f64")
+  # a read-only plan, and a map over it
+  expect_identical(dn(write_tif(a, tempfile(fileext = ".tif"), dtype = "i32", scale = 0.1, nodata = -1L, distributed = FALSE)), want)
+  m <- lazy_map(a, fn = function(x) x * 1, dtype = "f64")
+  expect_identical(dn(write_tif(m, tempfile(fileext = ".tif"), dtype = "i32", scale = 0.1, nodata = -1L, distributed = FALSE)), want)
+  skip_on_cran()
+  local_pools(2, 1)
+  expect_identical(dn(write_tif(m, tempfile(fileext = ".tif"), dtype = "i32", scale = 0.1, nodata = -1L, distributed = TRUE)), want)
+  expect_identical(dn(write_tif(a, tempfile(fileext = ".tif"), dtype = "i32", scale = 0.1, nodata = -1L, distributed = TRUE)), want)
+})
+
 test_that("validation: quantize needs int dtype; sentinel must fit; no .vrt", {
   s <- .wt_src()
   x <- lazy_source(s$f) + 0

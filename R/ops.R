@@ -467,6 +467,76 @@ g_clamp <- function(x, lo, hi) {
   out
 }
 
+#' Look each value up in a table, elementwise.
+#'
+#' `x` holds codes: `lo` is the code of `table[[1L]]`, `lo + 1` of
+#' `table[[2L]]`, and so on. The result is `table`'s value at each code,
+#' at `dtype`. A code with no entry (nodata, or one outside the table)
+#' gives `default`, since a compiled kernel cannot raise an error.
+#'
+#' The table is any function of an integer-coded band, tabulated: a
+#' calibration curve over the stored codes of a scaled Int16 band, a
+#' class remap, a nonlinear decode. A fractional code is truncated toward
+#' zero, as [g_cast()] to an integer does.
+#'
+#' @param x Traced array or plain numeric of codes.
+#' @param table Numeric vector, one value per code from `lo`.
+#' @param lo The code of `table[[1L]]`.
+#' @param dtype Output dtype.
+#' @param default Value where a code has no entry: `NaN` (nodata), which
+#'   an integer `dtype` cannot hold, so name a value for one.
+#' @return Array shaped like `x`.
+#' @export
+g_lookup <- function(x, table, lo = 1L, dtype = "f32", default = NaN) {
+  stopifnot(
+    dtype_valid(dtype), is.numeric(table), length(table) >= 1L, !anyNA(lo),
+    is.numeric(lo), length(lo) == 1L, is.numeric(default), length(default) == 1L
+  )
+  n <- length(table)
+  if (.dtype_family(dtype) != "float" && (!is.finite(default) || default != trunc(default))) {
+    cli::cli_abort(
+      c(
+        "dtype {.val {dtype}} cannot hold the default {.val {default}}.",
+        "i" = "Name an integer {.arg default}, or look up at a float dtype."
+      ),
+      class = c("garry_kernel_error", "garry_error")
+    )
+  }
+  if (.g_traced(x)) {
+    sh <- .g_shape(x)
+    lo <- trunc(lo)
+    # the codes as integers. A float code is clamped to one step outside
+    # the table first, so the cast cannot overflow, and nodata is sent
+    # there too.
+    if (.g_is_integer(x)) {
+      nan <- NULL
+      i <- anvl::nv_convert(x, "i64")
+    } else {
+      nan <- anvl::nv_is_nan(x)
+      x <- anvl::nv_ifelse(nan, .g_scalar_like(x, lo - 1), x)
+      i <- anvl::nv_convert(anvl::nv_clamp(x, lo - 1, lo + n), "i32")
+    }
+    # the place in the table, from 1. A code with no entry reads the first
+    # and is replaced below: a gather outside the table is undefined.
+    i <- i - .g_scalar_like(i, lo - 1)
+    miss <- i < .g_scalar_like(i, 1) | i > .g_scalar_like(i, n)
+    if (!is.null(nan)) {
+      miss <- miss | nan
+    }
+    i <- anvl::nv_ifelse(miss, .g_scalar_like(i, 1), i)
+    tab <- anvl::nv_array(as.numeric(table), dtype = .to_anvl_dtype(dtype))
+    out <- anvl::nv_reshape(tab[anvl::nv_reshape(i, prod(sh))], sh)
+    return(anvl::nv_ifelse(miss, anvl::nv_fill(default, sh, .to_anvl_dtype(dtype)), out))
+  }
+  lo <- trunc(lo)
+  i <- trunc(x) - lo + 1
+  ok <- !is.na(i) & i >= 1 & i <= n
+  out <- rep(default, length(x))
+  out[ok] <- table[i[ok]]
+  dim(out) <- dim(x)
+  out
+}
+
 # Integer output ranges for quantized sinks (mirrors GDAL's clamp at
 # the double -> integer band conversion).
 .g_int_range <- list(

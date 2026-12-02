@@ -111,6 +111,15 @@
 
 ## New features
 
+* `g_lookup()` reads a table by code inside a kernel: `g_lookup(x, table, lo)`
+  gives `table`'s value at each code of `x`, `lo` being the code of its first
+  entry. Any function of an integer-coded band becomes one gather: a
+  calibration curve over the stored codes of a scaled Int16 band, a class
+  remap, a nonlinear decode. Until now a curve of 512 knots was written as
+  511 clamp terms. Nodata and a code outside the table give `default` (`NaN`),
+  since a compiled kernel cannot raise an error. At `dtype = "f64"` the result
+  is the table's own doubles.
+
 * `plan_reads()` lists where a plan reads its sources, without reading a
   pixel: each read window of each read stage, the source pixels behind it
   (the box of its footprint, padded for the kernel, for a warp) and the source
@@ -427,6 +436,14 @@
   went from 53 s to 1.6 s, with identical results.
 
 ## Bug fixes
+
+* A quantized write of an `f64` raster quantizes its doubles. A chunk that
+  reached the host as an R array went back to the device as `f32` before
+  `scale` and `offset` were applied, so a plan declared `f64` was written from
+  narrowed values where a daemon quantized the same plan from the doubles: of
+  3,500 values up to 50,000 written as `i32` at `scale = 0.1`, 45 landed one
+  step away. The host now uploads at the float dtype that holds the sink's,
+  `f64` for `f64`, `i32` and wider.
 
 * garry works with S7 1.0.0 and needs it. Under S7 1.0.0, `method(op, sig) <- f`
   rebinds `op` to a placeholder when the generic is another package's, so the
