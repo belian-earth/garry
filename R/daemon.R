@@ -692,11 +692,20 @@ NULL
   TRUE
 }
 
-# Daemon task body of a range fetch (fetch_ranges.R): ranges `offset` of
-# `size` bytes of remote file `src`, read in one call into local file `blob`.
+# Daemon task body of a range fetch (fetch_ranges.R): the byte ranges
+# `offset` of `size` bytes (lists, an entry a file) of remote files `src`,
+# read in one call into local files `blob`. A retry reads the files that
+# failed.
 .daemon_fetch_ranges <- function(src, blob, offset, size) {
+  todo <- rep(TRUE, length(src))
   .gdal_with_retry(
-    function() gdal_fetch_ranges(src, blob, offset, size),
+    function() {
+      todo[todo] <<- !gdal_fetch_ranges(src[todo], blob[todo], offset[todo], size[todo])
+      if (any(todo)) {
+        where <- .url_scrub(src[todo])
+        cli::cli_abort("Reading byte ranges failed: {.path {where}}.")
+      }
+    },
     what = "fetch",
     src = src
   )

@@ -1,13 +1,13 @@
 # Range fetch of remote COGs (fetch_ranges.R). Gates: ranges merge, split
 # into tasks and map a sparse mirror that reads as the file; a stage's plan
 # covers every byte its reads take (a mirror whose gaps hold 0xFF reads
-# identically); a fetched collect matches a direct one and its reads request
-# nothing beyond the fetch; local, non-COG, declared and "direct" sources are
-# not fetched.
+# identically); a mirror's open reads nothing past the fetch; a fetched
+# collect matches a direct one and its reads request nothing beyond the
+# fetch; local, non-COG, declared and "direct" sources are not fetched.
 
 skip_if_not(
-  "read_ranges" %in% names(gdalraster::VSIFile@methods),
-  "gdalraster has no VSIFile$read_ranges()"
+  "vsi_read_ranges" %in% getNamespaceExports("gdalraster"),
+  "gdalraster has no vsi_read_ranges()"
 )
 
 # A COG of `size` px a side, 256 px tiles, DEFLATE, with overviews, in `dir`:
@@ -47,17 +47,18 @@ skip_if_not(
   task_bytes = .fetch_ranges_task_bytes
 ) {
   pieces <- .fetch_ranges_pieces(fr$start, fr$end, task_bytes)
-  blobs <- file.path(dir, paste0("b", seq_len(max(pieces$task)), ".bytes"))
+  pieces$blob <- file.path(dir, paste0("t", pieces$task, ".bytes"))
   for (k in unique(pieces$task)) {
-    sel <- pieces$task == k
-    gdal_fetch_ranges(
+    p <- pieces[pieces$task == k, ]
+    ok <- gdal_fetch_ranges(
       fr$file,
-      blobs[[k]],
-      pieces$start[sel],
-      pieces$end[sel] - pieces$start[sel]
+      p$blob[[1L]],
+      list(p$start),
+      list(p$end - p$start)
     )
+    stopifnot(ok)
   }
-  xml <- .fetch_ranges_xml(fr$file, fr$size, pieces, blobs)
+  xml <- .fetch_ranges_xml(fr$file, fr$size, pieces)
   if (poison) {
     hole <- grepl(.xml_escape(.gdal_href(fr$file)), xml, fixed = TRUE)
     xml[hole] <- sub(
@@ -99,6 +100,16 @@ test_that("ranges merge, split into tasks and map a mirror that reads as the fil
   p <- .fetch_ranges_pieces(c(0, 100, 300), c(20, 150, 310), task_bytes = 128)
   expect_identical(p$task, c(1L, 1L, 1L))
   expect_identical(p$at, c(0, 20, 70))
+  # several files share a task, each with its own blob offsets
+  p <- .fetch_ranges_pieces(
+    c(0, 100, 0, 50),
+    c(20, 150, 30, 150),
+    task_bytes = 128,
+    file = c(1L, 1L, 2L, 2L)
+  )
+  expect_identical(p$file, c(1L, 1L, 2L, 2L))
+  expect_identical(p$task, c(1L, 1L, 1L, 2L))
+  expect_identical(p$at, c(0, 20, 0, 0))
 
   # a local file stands in for the remote one: the mirror reads as the file,
   # and with its gaps filled reads 0xFF exactly in them
@@ -202,25 +213,96 @@ test_that("a stage's plan covers every byte its reads take", {
   )
 })
 
+test_that("a mirror's open reads nothing the plan did not fetch", {
+  .fr_env()
+  dir <- withr::local_tempdir("fro")
+  # random values do not compress: the tiles after the header are far apart
+  f <- file.path(dir, "plain.tif")
+  ds <- gdalraster::create(
+    "GTiff",
+    f,
+    1024L,
+    1024L,
+    1L,
+    "Float32",
+    return_obj = TRUE
+  )
+  ds$setGeoTransform(c(0, 10, 0, 20480, 0, -10))
+  ds$setProjection(gdalraster::srs_to_wkt("EPSG:3857"))
+  set.seed(1)
+  ds$write(1L, 0L, 0L, 1024L, 1024L, stats::runif(1024L^2))
+  ds$close()
+  gdalraster::translate(
+    f,
+    file.path(dir, "rand.tif"),
+    cl_arg = c("-of", "COG", "-co", "BLOCKSIZE=256"),
+    quiet = TRUE
+  )
+  S <- .http_log_server(dir)
+  # the bottom-right tile alone, at full resolution
+  to <- grid_spec(
+    "EPSG:3857",
+    extent = c(7680, 10240, 10240, 12800),
+    dims = c(256L, 256L),
+    dtype = "f32"
+  )
+  p <- plan_lazy(align_to(lazy_source(S$url("rand.tif")), to) + 1)
+  s <- Filter(function(s) s@kind %in% c("source_read", "warp"), p@stages)[[1L]]
+  ra <- .stage_read_args(p@graph, s)
+  fr <- .fetch_ranges_plan(p@graph, s, ra)
+  mk <- withr::local_tempdir("from")
+  ra2 <- .fetch_ranges_rewrite(
+    ra,
+    fr$route,
+    fr$file,
+    .fr_mirror(fr, mk),
+    file.path(mk, "w.vrt")
+  )
+  # a read daemon's open ingests this much (garry_gdal_config())
+  key <- "GDAL_INGESTED_BYTES_AT_OPEN"
+  prev <- .gdal_config_prev(key)
+  withr::defer(gdalraster::set_config_option(key, prev))
+  gdalraster::set_config_option(key, .gdal_open_bytes_least)
+  # as a daemon that has not read the file: no remote bytes cached
+  gdalraster::vsi_curl_clear_cache()
+  S$clear()
+  core <- chunk_iter(s@chunks)[1L, ]
+  got <- .exec_read_padded(ra2, s@chunks, core)
+  expect_identical(nrow(S$log()), 0L)
+  expect_identical(got, .exec_read_padded(ra, s@chunks, core))
+})
+
 test_that("a fetched collect matches a direct one, and its reads request nothing more", {
   .fr_env()
   dir <- withr::local_tempdir("fre")
   .fr_cog(dir)
+  file.copy(file.path(dir, "cog.tif"), file.path(dir, "cog2.tif"))
   S <- .http_log_server(dir)
-  u <- S$url("cog.tif")
   to <- grid_spec(
     "EPSG:4326",
     extent = c(0.01, 0.1, 0.07, 0.16),
     dims = c(300L, 300L),
     dtype = "f32"
   )
-  x <- align_to(lazy_source(u), to, resampling = "bilinear") + 1
+  # two files: their ranges are fetched in one task
+  warped <- lapply(c("cog.tif", "cog2.tif"), function(f) {
+    align_to(lazy_source(S$url(f)), to, resampling = "bilinear")
+  })
+  x <- warped[[1L]] + warped[[2L]] * 2
   p <- plan_lazy(x)
-  s <- .fr_stage(p, "warp")
   withr::local_options(garry.fetch = "auto")
-  fr <- .fetch_ranges_plan(p@graph, s, .stage_read_args(p@graph, s))
   num <- function(x) formatC(x, format = "f", digits = 0)
-  planned <- paste0("bytes=", num(fr$start), "-", num(fr$end - 1))
+  planned <- unlist(lapply(
+    Filter(function(s) s@kind == "warp", p@stages),
+    function(s) {
+      fr <- .fetch_ranges_plan(p@graph, s, .stage_read_args(p@graph, s))
+      paste(
+        basename(fr$file),
+        paste0("bytes=", num(fr$start), "-", num(fr$end - 1))
+      )
+    }
+  ))
+  expect_length(unique(sub(" .*", "", planned)), 2L)
 
   local_pools(2, 1)
   withr::local_options(garry.fetch = "direct")
@@ -229,9 +311,10 @@ test_that("a fetched collect matches a direct one, and its reads request nothing
   S$clear()
   fetched <- collect(x)
   expect_identical(fetched, direct)
-  # every ranged request is a planned range: the reads took the mirror alone
-  ranged <- S$log()$range[S$log()$range != "-"]
-  expect_setequal(ranged, planned)
+  # every ranged request is a planned range: the reads took the mirrors alone
+  log <- S$log()
+  log <- log[log$range != "-", ]
+  expect_setequal(paste(log$file, log$range), planned)
   # the run's fetch directory is gone
   expect_length(
     Sys.glob(file.path(

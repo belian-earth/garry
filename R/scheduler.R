@@ -890,38 +890,59 @@ execute_plan_mirai <- function(
     list(deps = keys, local = st$local, files = st$dst[rows])
   }
 
-  # Range fetch of a remote COG's bytes for read stage `s` (fetch_ranges.R):
-  # fetch tasks on the read pool write the planned ranges to blobs, and the
-  # stage reads a sparse mirror of the file over them. NULL for a stage that
-  # reads otherwise. The first fetch task to launch writes the mirror's XML,
-  # whose gaps read the remote file, with a URL signed at that time.
-  prepare_fetch_ranges <- function(s, ra) {
-    fr <- .fetch_ranges_plan(graph, s, ra)
-    if (is.null(fr)) {
-      return(NULL)
+  # Range fetches of read stages `stages` over remote COGs (fetch_ranges.R),
+  # by stage key: the fetch tasks a stage's reads wait on (`deps`), its read
+  # arguments over its mirror (`ra`) and the files it holds (`files`). The
+  # stages' ranges are packed into fetch tasks on the read pool, each reading
+  # its files at once, so a run's files are in flight together however few
+  # readers it has. A task's first launch writes the mirrors of its files
+  # that have none, whose gaps read the remote file, with a URL signed then.
+  prepare_fetch_ranges <- function(stages) {
+    plans <- list()
+    for (s in stages) {
+      if (!.fetch_ranges_candidate(graph, s)) {
+        next
+      }
+      ra <- .stage_read_args(graph, s)
+      fr <- .fetch_ranges_plan(graph, s, ra)
+      if (!is.null(fr)) {
+        plans[[length(plans) + 1L]] <- list(s = s, ra = ra, fr = fr)
+      }
     }
-    dir <- file.path(use_fetch_root(), .glue("s{s@id}"))
-    dir.create(dir)
-    name <- basename(sub("[?#].*$", "", fr$file))
-    xml <- file.path(dir, if (nzchar(name)) name else "source.tif")
-    pieces <- .fetch_ranges_pieces(fr$start, fr$end)
-    ntask <- max(pieces$task)
-    blobs <- file.path(dir, .glue("b{seq_len(ntask)}.bytes"))
-    keys <- .glue("fr{s@id}_{seq_len(ntask)}")
-    file <- fr$file
-    size <- fr$size
-    xml_written <- FALSE
-    for (k in seq_len(ntask)) {
+    if (!length(plans)) {
+      return(list())
+    }
+    fr <- lapply(plans, `[[`, "fr")
+    pieces <- .fetch_ranges_pieces(
+      unlist(lapply(fr, `[[`, "start")),
+      unlist(lapply(fr, `[[`, "end")),
+      file = rep(seq_along(fr), lengths(lapply(fr, `[[`, "start")))
+    )
+    root <- use_fetch_root()
+    pieces$blob <- file.path(root, .glue("t{pieces$task}_f{pieces$file}.bytes"))
+    remote <- vapply(fr, `[[`, "", "file")
+    dirs <- file.path(root, .glue("f{seq_along(fr)}"))
+    for (d in dirs) {
+      dir.create(d)
+    }
+    stem <- basename(sub("[?#].*$", "", remote))
+    xml <- file.path(dirs, ifelse(nzchar(stem), stem, "source.tif"))
+    written <- logical(length(fr))
+    keys <- .glue("fr{seq_len(max(pieces$task))}")
+    for (k in seq_along(keys)) {
       local({
-        sel <- pieces$task == k
-        off <- pieces$start[sel]
-        len <- pieces$end[sel] - pieces$start[sel]
-        blob <- blobs[[k]]
+        p <- pieces[pieces$task == k, , drop = FALSE]
+        fi <- unique(p$file)
+        blob <- p$blob[match(fi, p$file)]
+        off <- lapply(fi, function(i) p$start[p$file == i])
+        len <- lapply(fi, function(i) p$end[p$file == i] - p$start[p$file == i])
         add_task(keys[[k]], character(0), "read", prio = 1L, launch = function(prof) {
-          src <- unname(.mpc_resign(file))
-          if (!xml_written) {
-            writeLines(.fetch_ranges_xml(src, size, pieces, blobs), xml)
-            xml_written <<- TRUE
+          src <- unname(.mpc_resign(remote[fi]))
+          for (j in which(!written[fi])) {
+            i <- fi[[j]]
+            mine <- pieces[pieces$file == i, , drop = FALSE]
+            writeLines(.fetch_ranges_xml(src[[j]], fr[[i]]$size, mine), xml[[i]])
+            written[[i]] <<- TRUE
           }
           .task_mirai(
             quote(asNamespace("garry")$.daemon_fetch_ranges(src, blob, off, len)),
@@ -935,12 +956,23 @@ execute_plan_mirai <- function(
         })
       })
     }
-    vrt <- file.path(dir, "warp.vrt")
-    list(
-      deps = keys,
-      ra = .fetch_ranges_rewrite(ra, fr$route, file, paste0("/vsisparse/", xml), vrt),
-      files = c(xml, blobs, if (fr$route == "warp") vrt)
-    )
+    out <- list()
+    for (i in seq_along(plans)) {
+      w <- pieces$file == i
+      vrt <- file.path(dirs[[i]], "warp.vrt")
+      out[[.key(plans[[i]]$s@id)]] <- list(
+        deps = keys[unique(pieces$task[w])],
+        ra = .fetch_ranges_rewrite(
+          plans[[i]]$ra,
+          fr[[i]]$route,
+          remote[[i]],
+          paste0("/vsisparse/", xml[[i]]),
+          vrt
+        ),
+        files = c(xml[[i]], unique(pieces$blob[w]), if (fr[[i]]$route == "warp") vrt)
+      )
+    }
+    out
   }
 
   sc <- .placement_scan(plan)
@@ -1187,7 +1219,14 @@ execute_plan_mirai <- function(
   # Task insertion follows the launch-order invariant: the ready-queue
   # scan below launches pending tasks in insertion order, so sibling
   # producer subtrees (e.g. per-band reads) enqueue contiguously and
-  # each band's fused tail overlaps the next band's read drain.
+  # each band's fused tail overlaps the next band's read drain. Range
+  # fetches go first: their tasks serve every read stage.
+  fr_of <- prepare_fetch_ranges(Filter(
+    function(s) {
+      s@kind == "warp" || (s@kind == "source_read" && !warp_only[[s@id]])
+    },
+    plan@stages[.stage_launch_order(plan)]
+  ))
   for (s in plan@stages[.stage_launch_order(plan)]) {
     if (s@kind == "reduce_combine") {
       next
@@ -1229,27 +1268,16 @@ execute_plan_mirai <- function(
       # A FUSED read's kernel working set rides the in-flight compute
       # byte budget (see comp_ok): the placement pass estimated it.
       task_mb_read <- if (!is.null(fspec)) fspec$ws_mb else 0
-      fr <- prepare_fetch_ranges(s, ra)
+      fr <- fr_of[[.key(s@id)]]
       if (!is.null(fr)) {
-        # Reads of a fetched stage open its local mirror: local CPU, on
-        # the compute pool as a fetched mosaic's assembles are (below), so
-        # the read pool fetches the next files while they decode.
+        # Reads of a fetched stage open its local mirror, on the read pool
+        # as any read: the run's fetch tasks are few, and launch first.
         fetch_deps <- fr$deps
         ra <- fr$ra
         fetch_files_of[[.key(s@id)]] <- fr$files
         for (ff in fr$files) {
           fetch_holders[[ff]] <- (fetch_holders[[ff]] %||% 0L) + 1L
         }
-        read_pool <- "comp"
-        task_mb_read <- max(
-          task_mb_read,
-          prod(pmin(
-            as.numeric(s@chunks@chunk_dim),
-            as.numeric(s@grid@dims[c("x", "y")])
-          )) *
-            24 /
-            2^20
-        )
       } else if (s@kind == "source_read") {
         fp <- prepare_fetch(ra$path, ra$open_options, s@grid)
         if (!is.null(fp)) {

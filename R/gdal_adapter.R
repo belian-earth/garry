@@ -4492,9 +4492,9 @@ gdal_fetch_window <- function(
 # Can a range fetch mirror remote file `path` (fetch_ranges.R)? It must be a
 # GTiff in COG layout as GDAL judges it: every IFD before the tile data, and
 # each level's tiles in row order. It must also be one file with no sidecar.
-# And gdalraster must read byte ranges in one call (VSIFile$read_ranges()).
+# And gdalraster must read byte ranges in batches (vsi_read_ranges()).
 gdal_cog_fetchable <- function(path, open_options = character(0)) {
-  if (!.gdal_is_remote(path) || !"read_ranges" %in% names(gdalraster::VSIFile@methods)) {
+  if (!.gdal_is_remote(path) || !"vsi_read_ranges" %in% getNamespaceExports("gdalraster")) {
     return(FALSE)
   }
   ds <- .gdal_probe(path, open_options)
@@ -4557,25 +4557,20 @@ gdal_file_size <- function(path) {
   as.numeric(gdalraster::vsi_stat(.gdal_href(path), "size"))
 }
 
-# Read the byte ranges at `offset` of `size` bytes from remote file `src` in
-# one call and write them, one after another, to local file `blob`, the bytes
-# a sparse mirror maps (fetch_ranges.R). GDAL requests a remote file's ranges
-# together (VSIFReadMultiRangeL()).
+# Read the byte ranges `offset` of `size` bytes (lists, an entry a file) of
+# remote files `src` in one call, the files in parallel, and write each file's
+# ranges, one after another, to its local file in `blob`: the bytes sparse
+# mirrors map (fetch_ranges.R). TRUE for each file read and written; GDAL
+# reports why a file was not (gdalraster's vsi_read_ranges()).
 gdal_fetch_ranges <- function(src, blob, offset, size) {
-  f <- methods::new(gdalraster::VSIFile, .gdal_href(src))
-  on.exit(f$close())
-  got <- f$read_ranges(offset, size)
-  if (is.null(got)) {
-    where <- .url_scrub(src)
-    n <- length(offset)
-    cli::cli_abort("Reading {n} byte range{?s} failed: {.path {where}}.")
+  read <- getExportedValue("gdalraster", "vsi_read_ranges")
+  got <- read(vapply(src, .gdal_href, "", USE.NAMES = FALSE), offset, size)
+  ok <- !vapply(got, is.null, logical(1))
+  for (i in which(ok)) {
+    con <- file(blob[[i]], "wb")
+    tryCatch(for (r in got[[i]]) writeBin(r, con), finally = close(con))
   }
-  con <- file(blob, "wb")
-  on.exit(close(con), add = TRUE)
-  for (r in got) {
-    writeBin(r, con)
-  }
-  invisible(sum(lengths(got)))
+  ok
 }
 
 #' Build GTI open options pinning a target grid and slice filter.
