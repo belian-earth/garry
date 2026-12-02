@@ -1,7 +1,4 @@
-# The import makes R load pjrt before garry's DLL, whose init checks pjrt's C
-# interface (src/adopt.c).
 #' @useDynLib garry, .registration = TRUE
-#' @importFrom pjrt pjrt_client
 NULL
 
 .onLoad <- function(libname, pkgname) {

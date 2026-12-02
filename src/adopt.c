@@ -75,15 +75,18 @@ static void on_done(PJRT_Error *error, void *arg) {
   free(d);
 }
 
-/* Called from R_init_garry: fails the load if the installed pjrt does not
- * provide the C interface garry was built against. */
-void garry_pjrt_init(void) { pjrt_c_api_init(); }
-
 /* `mem` (external pointer) holds `bytes` of f32 row-major `dims`; `release`
  * (an R_MakeExternalPtrFn) frees it. On success `mem` is cleared; on any error
  * it keeps the memory and `release` is not called. */
 SEXP garry_pjrt_adopt(SEXP client, SEXP device, SEXP mem, SEXP bytes_, SEXP release,
                       SEXP dims_, SEXP cpu_) {
+  /* pjrt is loaded by now (the R caller used it), so the interface can be
+   * checked against the version garry was built with. */
+  static int checked = 0;
+  if (!checked) {
+    pjrt_c_api_init();
+    checked = 1;
+  }
   const PJRT_Api *api = pjrt_c_client_api(client);
   PJRT_Client *c = pjrt_c_client(client);
   PJRT_Device *dev = pjrt_c_device(device);

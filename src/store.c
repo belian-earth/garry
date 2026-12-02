@@ -908,7 +908,6 @@ SEXP garry_bin_nan(SEXP path, SEXP sentinel) {
 
 /* src/adopt.c */
 SEXP garry_pjrt_adopt(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-void garry_pjrt_init(void);
 
 static const R_CallMethodDef CallEntries[] = {
   {"garry_join_bands", (DL_FUNC) &garry_join_bands, 4},
@@ -943,5 +942,4 @@ static const R_CallMethodDef CallEntries[] = {
 void R_init_garry(DllInfo *dll) {
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
-  garry_pjrt_init();
 }
