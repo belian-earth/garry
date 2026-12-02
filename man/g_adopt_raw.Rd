@@ -15,7 +15,7 @@ finalizer must do nothing on a null address.}
 \item{release}{External pointer to the C function that frees \code{mem}. It
 can run on an XLA thread, so it must not touch R.}
 
-\item{dtype}{garry dtype string (typically \code{"f32"}).}
+\item{dtype}{garry dtype string; only \code{"f32"} for now.}
 
 \item{dim}{Integer dims, \verb{[nr, nc]} or \verb{[t, nr, nc]}.}
 

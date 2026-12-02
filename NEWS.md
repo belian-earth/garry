@@ -3,10 +3,12 @@
 ## Breaking changes
 
 * garry needs anvl 0.6.0, stablehlo 0.6.0, S7 1.0.0 and belian-earth's pjrt
-  build 0.7.0.9101, which is pjrt 0.7.0 with `pjrt_buffer_delete()` and
-  `pjrt_buffer_adopt()` as proposed in r-xla/pjrt#326 and #327 (an adoption
-  works on any device). anvl 0.6.0 needs pjrt 0.7.0, so the 0.6.0.9100 build
-  could no longer be installed beside it and the dependency solve failed.
+  build 0.7.0.9102, which is pjrt 0.7.0 with `pjrt_buffer_delete()` as
+  proposed in r-xla/pjrt#326 and a C interface for other packages. garry
+  adopts its reads through that interface, in its own C code, on any device;
+  it links to pjrt for the interface's header. anvl 0.6.0 needs pjrt 0.7.0,
+  so the 0.6.0.9100 build could no longer be installed beside it and the
+  dependency solve failed.
   stablehlo 0.6.0 prints f32 constants exactly: a constant that did not
   round-trip from its R double used to land one f32 away, which moved an
   interpolated lookup by one step in 0.006 to 0.3 % of Int16 cells. garry's

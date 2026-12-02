@@ -369,19 +369,27 @@ g_upload_raw <- function(bytes, dtype, dim, device = NULL) {
 #' @param bytes Size of `mem`.
 #' @param release External pointer to the C function that frees `mem`. It
 #'   can run on an XLA thread, so it must not touch R.
-#' @param dtype garry dtype string (typically `"f32"`).
+#' @param dtype garry dtype string; only `"f32"` for now.
 #' @param dim Integer dims, `[nr, nc]` or `[t, nr, nc]`.
 #' @param device `NULL` for the default device, or the device to adopt onto.
 #' @return An `AnvlArray` on `device`.
 #' @keywords internal
 g_adopt_raw <- function(mem, bytes, release, dtype, dim, device = NULL) {
-  anvl::nv_array(pjrt::pjrt_buffer_adopt(
+  if (!identical(dtype, "f32")) {
+    cli::cli_abort("Only {.val f32} memory can be adopted, not {.val {dtype}}.")
+  }
+  device <- pjrt::as_pjrt_device(device %||% anvl::default_device("pjrt"))
+  platform <- pjrt::platform(device)
+  anvl::nv_array(.Call(
+    "garry_pjrt_adopt",
+    pjrt::pjrt_client(platform),
+    device,
     mem,
-    bytes,
+    as.numeric(bytes),
     release,
-    dtype,
-    dim,
-    device = device %||% anvl::default_device("pjrt")
+    as.numeric(dim),
+    identical(platform, "cpu"),
+    PACKAGE = "garry"
   ))
 }
 
