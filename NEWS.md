@@ -111,6 +111,15 @@
 
 ## New features
 
+* `g_lookup()` reads a table by code inside a kernel: `g_lookup(x, table, lo)`
+  gives `table`'s value at each code of `x`, `lo` being the code of its first
+  entry. Any function of an integer-coded band becomes one gather: a
+  calibration curve over the stored codes of a scaled Int16 band, a class
+  remap, a nonlinear decode. Until now a curve of 512 knots was written as
+  511 clamp terms. Nodata and a code outside the table give `default` (`NaN`),
+  since a compiled kernel cannot raise an error. At `dtype = "f64"` the result
+  is the table's own doubles.
+
 * `plan_reads()` lists where a plan reads its sources, without reading a
   pixel: each read window of each read stage, the source pixels behind it
   (the box of its footprint, padded for the kernel, for a warp) and the source
