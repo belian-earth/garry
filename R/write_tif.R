@@ -27,7 +27,8 @@ NULL
 #' `cog = TRUE` streams to a tiled GeoTIFF, then finalises with one
 #' `gdal_translate` pass to the COG driver (which is copy-only by design:
 #' overviews precede full-res data). The extra sequential pass is the trade
-#' every COG producer makes.
+#' every COG producer makes. A distributed write of several files runs
+#' their passes at once, on the read pool.
 #'
 #' Every write builds in a hidden temporary directory, `.garry-write-XXXX`,
 #' in the target's directory, and moves into place only when the whole run
@@ -178,7 +179,13 @@ write_tif <- function(
     wspec = wspec,
     finish = if (cog) {
       function(work, targets) {
-        .cog_finalise(work, targets, overview_resampling, creation_options)
+        .cog_finalise(
+          work,
+          targets,
+          overview_resampling,
+          creation_options,
+          distributed
+        )
       }
     }
   )
@@ -186,8 +193,19 @@ write_tif <- function(
 }
 
 # Rewrite each file a run streamed as a COG, still in the temporary directory:
-# the move into place is the write's, as for any other.
-.cog_finalise <- function(work, targets, overview_resampling, creation_options) {
+# the move into place is the write's, as for any other. A pass compresses
+# on threads, but reads, resamples the overviews and writes on one, so a
+# distributed write of several files runs them at once on the read pool:
+# twelve 3-band 3660 x 3660 COGs took 16 s one after another and 9 s at
+# once, three 14-band 4750 x 3876 ones 13 s and 9 s, the same bytes. One
+# reader would run them one after another, slower than the host.
+.cog_finalise <- function(
+  work,
+  targets,
+  overview_resampling,
+  creation_options,
+  distributed = FALSE
+) {
   cl <- c(
     "-of",
     "COG",
@@ -201,22 +219,65 @@ write_tif <- function(
   for (o in creation_options) {
     cl <- c(cl, "-co", o)
   }
-  for (i in seq_along(work)) {
-    # a short name: GDAL's own temporaries extend it, and a name may be at the
-    # filesystem's limit
-    part <- tempfile("cog", tmpdir = dirname(work[[i]]), fileext = ".tif")
-    res <- .gdal_attempt(gdal_translate_file(work[[i]], part, cl))
-    why <- c(res$failed, if (file.exists(part)) .gtiff_incomplete(part) else "GDAL wrote no file")
-    if (!length(why)) {
-      why <- gdal_place(part, work[[i]])
+  failed <- function(i, why, call = parent.frame()) {
+    cli::cli_abort(
+      c("COG finalise failed for {.path {targets[[i]]}}.", "x" = "{why[[1L]]}"),
+      class = c("garry_write_error", "garry_error"),
+      call = call
+    )
+  }
+  prof <- "garry_read"
+  pids <- .garry_state$prof_pids[[prof]]
+  if (
+    !distributed ||
+      length(work) < 2L ||
+      !garry_daemons_set() ||
+      length(pids) < 2L
+  ) {
+    for (i in seq_along(work)) {
+      why <- .daemon_cog_finalise(work[[i]], cl)
+      if (length(why)) {
+        failed(i, why)
+      }
     }
-    if (length(why)) {
-      cli::cli_abort(
-        c("COG finalise failed for {.path {targets[[i]]}}.", "x" = "{why[[1L]]}"),
-        class = c("garry_write_error", "garry_error")
+    return(invisible(NULL))
+  }
+  # A reader's mask holds it to a few CPUs (.pool_affinity_apply), and a
+  # pass held there compresses on as many threads: two 6-band 3660 x 3660
+  # COGs took 9.4 s on 2-CPU readers against 5.3 s on the host. The
+  # passes run unmasked, and the pool's masks return after them.
+  k <- .garry_state$reader_threads
+  if (!is.null(k)) {
+    .pool_affinity_lift(pids)
+    on.exit(
+      .garry_state$reader_threads <- .pool_affinity_apply(pids, k),
+      add = TRUE
+    )
+  }
+  hs <- lapply(work, function(w) {
+    .task_mirai(
+      quote(asNamespace("garry")$.daemon_cog_finalise(w, cl)),
+      w = w,
+      cl = cl,
+      .compute = prof
+    )
+  })
+  # every pass ends before a failure is raised: none still writes into
+  # the temporary directory the failed write removes
+  got <- lapply(hs, .await_task, prof)
+  for (i in seq_along(got)) {
+    if (inherits(got[[i]], "errorValue")) {
+      .task_abort(
+        .glue("COG finalise failed for {targets[[i]]}"),
+        got[[i]],
+        class = "garry_write_error"
       )
     }
+    if (length(got[[i]])) {
+      failed(i, got[[i]])
+    }
   }
+  invisible(NULL)
 }
 
 # Creation options as GDAL parses them: KEY=VALUE, or KEY:VALUE. GDAL reads

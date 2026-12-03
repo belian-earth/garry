@@ -157,6 +157,79 @@ local({
     expect_identical(md$grid@dtype, "i16")
     expect_identical(md$scale, 1e-4)
   })
+
+  # Three sinks of a compute stage (two files, so no read fuses them).
+  .wt_three <- function() {
+    a <- .wt_src(2)
+    b <- .wt_src(3)
+    x <- lazy_source(a$f) * lazy_source(b$f)
+    list(a = x, b = x + 1, c = x - lazy_source(a$f))
+  }
+
+  test_that("a distributed write finalises its COGs on the readers, as the host does", {
+    tg <- .wt_three()
+    .local_px(100, tg$a)
+    dh <- withr::local_tempdir()
+    dd <- withr::local_tempdir()
+    write_tif(
+      tg,
+      dh,
+      dtype = "i16",
+      scale = 1e-4,
+      nodata = -32768,
+      cog = TRUE,
+      distributed = FALSE
+    )
+    write_tif(
+      tg,
+      dd,
+      dtype = "i16",
+      scale = 1e-4,
+      nodata = -32768,
+      cog = TRUE,
+      distributed = TRUE
+    )
+    for (f in c("a.tif", "b.tif", "c.tif")) {
+      d <- methods::new(gdalraster::GDALRaster, file.path(dd, f))
+      expect_identical(d$getMetadataItem(0, "LAYOUT", "IMAGE_STRUCTURE"), "COG")
+      d$close()
+      expect_identical(
+        collect(lazy_source(file.path(dd, f)), distributed = FALSE),
+        collect(lazy_source(file.path(dh, f)), distributed = FALSE)
+      )
+    }
+    expect_setequal(
+      list.files(dd, all.files = TRUE, no.. = TRUE),
+      c("a.tif", "b.tif", "c.tif")
+    )
+  })
+
+  test_that("a COG pass that fails on a reader names its target and moves none", {
+    real <- garry:::.daemon_cog_finalise
+    .local_daemon_mock(
+      ".daemon_cog_finalise",
+      function(path, cl) {
+        if (basename(path) == "b.tif") "the disk is on fire" else real(path, cl)
+      },
+      "garry_read"
+    )
+    dd <- withr::local_tempdir()
+    err <- expect_error(
+      write_tif(
+        .wt_three(),
+        dd,
+        dtype = "i16",
+        scale = 1e-4,
+        nodata = -32768,
+        cog = TRUE,
+        distributed = TRUE
+      ),
+      class = "garry_write_error"
+    )
+    expect_match(conditionMessage(err), "b.tif", fixed = TRUE)
+    expect_match(conditionMessage(err), "the disk is on fire", fixed = TRUE)
+    expect_length(list.files(dd, all.files = TRUE, no.. = TRUE), 0L)
+  })
 })
 
 test_that("multi-export list form writes one file per sink (dir and cog)", {

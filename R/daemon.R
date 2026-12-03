@@ -624,6 +624,35 @@ NULL
   TRUE
 }
 
+#' Daemon task body: rewrite a streamed file as a COG, in place.
+#'
+#' One `gdal_translate` to the COG driver into a sibling temporary, its
+#' completeness checked, then moved over `path`. The read pool runs one
+#' per file of a distributed `write_tif(cog = TRUE)`; the host runs it
+#' itself otherwise.
+#'
+#' Internal; daemons reach it through `asNamespace("garry")`.
+#'
+#' @param path The streamed GeoTIFF.
+#' @param cl `gdal_translate` arguments.
+#' @return What failed (GDAL's reports, the first nearest the cause), or
+#'   an empty character vector.
+#' @keywords internal
+.daemon_cog_finalise <- function(path, cl) {
+  # a short name: GDAL's own temporaries extend it, and a name may be at
+  # the filesystem's limit
+  part <- tempfile("cog", tmpdir = dirname(path), fileext = ".tif")
+  res <- .gdal_attempt(gdal_translate_file(path, part, cl))
+  why <- c(
+    res$failed,
+    if (file.exists(part)) .gtiff_incomplete(part) else "GDAL wrote no file"
+  )
+  if (!length(why)) {
+    why <- gdal_place(part, path)
+  }
+  why
+}
+
 #' Daemon task body: close every output the writer holds open.
 #'
 #' Internal; daemons reach it through `asNamespace("garry")`.

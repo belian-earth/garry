@@ -1171,17 +1171,49 @@ NULL
   if (k >= n) {
     return(NULL)
   } # cap would be a no-op
-  # Apply EVERY mask before judging success: an early return would leave
-  # the pool half re-masked while the recorded thread state kept the old
-  # width. Masks take consecutive slices of the CPUs this process may
-  # use, wrapping past the last.
+  # Masks take consecutive slices of the CPUs this process may use,
+  # wrapping past the last.
+  failed <- .taskset_each(pids, function(i) {
+    lo <- ((i - 1L) * k) %% n
+    cr$cpus[seq(lo, lo + k - 1L) %% n + 1L]
+  })
+  if (length(failed)) {
+    .affinity_warn(
+      "{.code taskset} failed on {length(failed)} of {length(pids)} daemon{?s}: {failed[[1L]]}"
+    )
+    return(NULL)
+  }
+  k
+}
+
+# Unmask `pids`, for work that wants every CPU this process may use, as a
+# COG pass compressing on threads does (.cog_finalise). The caller restores
+# the pool's masks with .pool_affinity_apply().
+.pool_affinity_lift <- function(pids) {
+  cpus <- .garry_cores()$cpus
+  failed <- .taskset_each(pids, function(i) cpus)
+  if (length(failed)) {
+    cli::cli_warn(
+      c(
+        "cannot unmask the read pool's daemons, so each COG pass runs on its daemon's few CPUs.",
+        "x" = "{.code taskset} failed on {length(failed)} of {length(pids)} daemon{?s}: {failed[[1L]]}"
+      ),
+      class = c("garry_affinity_warning", "garry_warning")
+    )
+  }
+  invisible(NULL)
+}
+
+# Mask every thread of each of `pids` to the CPUs `cpus_of(i)` gives, and
+# return taskset's complaint for each that failed. EVERY mask is applied
+# before the caller judges success: an early return would leave the pool
+# half re-masked while the recorded thread state kept the old width.
+.taskset_each <- function(pids, cpus_of) {
   failed <- character(0)
   for (i in seq_along(pids)) {
-    lo <- ((i - 1L) * k) %% n
-    cpus <- paste(cr$cpus[seq(lo, lo + k - 1L) %% n + 1L], collapse = ",")
     out <- suppressWarnings(system2(
       "taskset",
-      c("-a", "-cp", cpus, pids[[i]]),
+      c("-a", "-cp", paste(cpus_of(i), collapse = ","), pids[[i]]),
       stdout = TRUE,
       stderr = TRUE
     ))
@@ -1189,11 +1221,7 @@ NULL
       failed <- c(failed, paste(out, collapse = " "))
     }
   }
-  if (length(failed)) {
-    .affinity_warn("{.code taskset} failed on {length(failed)} of {length(pids)} daemon{?s}: {failed[[1L]]}")
-    return(NULL)
-  }
-  k
+  failed
 }
 
 .affinity_warn <- function(what, env = parent.frame()) {

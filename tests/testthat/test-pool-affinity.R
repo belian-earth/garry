@@ -132,3 +132,43 @@ test_that("pools keep to the CPUs this process may use", {
     }
   }
 })
+
+test_that("COG passes run on unmasked readers, and the masks return after", {
+  own <- garry:::.garry_cores()$cpus
+  skip_if(length(own) < 6L, "needs 6 CPUs")
+  testthat::local_mocked_bindings(.garry_cores = function() {
+    list(logical = 6L, cpus = own[1:6])
+  })
+  local_pools(2, 1)
+  before <- .cpu_lists("garry_read")
+  seen <- withr::local_tempdir()
+  real <- garry:::.daemon_cog_finalise
+  .local_daemon_mock(
+    ".daemon_cog_finalise",
+    function(path, cl) {
+      st <- readLines(file.path("/proc", Sys.getpid(), "status"))
+      writeLines(
+        sub(
+          "Cpus_allowed_list:\\s*",
+          "",
+          grep("^Cpus_allowed_list:", st, value = TRUE)
+        ),
+        file.path(seen, basename(path))
+      )
+      real(path, cl)
+    },
+    "garry_read"
+  )
+  x <- lazy_source(fixture_gradient_f32())
+  write_tif(
+    list(a = x + 1, b = x * 2),
+    withr::local_tempdir(),
+    cog = TRUE,
+    distributed = TRUE
+  )
+  for (f in c("a.tif", "b.tif")) {
+    expect_identical(.cpus(readLines(file.path(seen, f))), own[1:6], info = f)
+  }
+  expect_identical(.cpu_lists("garry_read"), before)
+  expect_identical(garry:::.garry_state$reader_threads, 3L)
+})
