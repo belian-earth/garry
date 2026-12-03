@@ -217,6 +217,14 @@
 
 ## Performance
 
+* A quantized write (`write_tif()` with `scale`) hands the writer each chunk
+  of a sink as raw digital numbers, which it writes a band at a time in one C
+  pass. A sink a compute or reduce stage made came as an R integer array,
+  which the single writer sliced and converted in R. On medium HLS the
+  writer's busy time fell from 2.3 to 0.3 s for a 3-band median composite and
+  from 4.7 to 1.0 s for a 6-band stack. Three 14-band 4750 x 3876 rasters,
+  whose writer was the bottleneck, took 36 s against 58 s, with the next
+  entry, at a peak of 13 GB against 17 GB. Cells do not change.
 * A warp of one remote file, or of a local VRT of remote files, fetches a
   window's source tiles in a few batched reads where its blocks would fetch
   them piecemeal. Each 512 x 128 block of the warped VRT was a source read of

@@ -46,6 +46,56 @@ test_that("quantized i16 write: metadata, sentinel, half-step accuracy", {
   expect_equal(dn[!is.nan(s$m)], ref[!is.nan(s$m)])
 })
 
+test_that("a quantized sink leaves a compute task as raw digital numbers", {
+  # a 2 x 2 chunk at the raster's corner, padded by 1: every ring cell is
+  # past the raster
+  m <- matrix(
+    c(-1, 0.25, 1.5, NaN, 2, 3.75, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+    4,
+    4
+  )
+  rk <- paste0("rk-quant-", Sys.getpid())
+  on.exit(.daemon_shm_drop(rk), add = TRUE)
+  sh <- .daemon_run_compute_shm(
+    paste0("k-quant-", Sys.getpid()),
+    function(inp) list(q = inp[[1L]] * 2, f = inp[[1L]] + 1),
+    in_vals = list(list(k = m)),
+    in_keys = "k",
+    trims = 0L,
+    dtypes = "f32",
+    reg_key = rk,
+    out_keys = c("q", "f"),
+    edge = list(
+      pads = c(q = 1L, f = 1L),
+      core = data.frame(x_off = 0L, y_off = 0L, x_size = 2L, y_size = 2L),
+      gdims = c(x = 2L, y = 2L),
+      dtypes = c(q = "f32", f = "f32")
+    ),
+    wq = list(
+      scale = 0.5,
+      offset = 0,
+      nodata = -32768,
+      dtype = "i16",
+      keys = "q"
+    )
+  )
+  # the writer takes it as it is: no R array to slice and convert
+  expect_true(.sv_is(sh$q))
+  expect_identical(attr(sh$q, "gdt"), "i16")
+  want <- round(m * 2 / 0.5)
+  want[is.nan(m)] <- -32768
+  expect_identical(
+    .sv_plane_vec(sh$q, 1L, numeric(0), TRUE),
+    as.integer(t(want))
+  )
+  # the other export is a store value as before, its ring at nodata
+  f <- .sv_materialise(sh$f)
+  ring <- matrix(TRUE, 4, 4)
+  ring[2:3, 2:3] <- FALSE
+  expect_true(all(is.nan(f[ring])))
+  expect_equal(f[!ring], (m + 1)[!ring])
+})
+
 test_that("cog = TRUE produces COG layout and leaves no temps", {
   s <- .wt_src()
   p <- file.path(tempdir(), "wt-cog.tif")
