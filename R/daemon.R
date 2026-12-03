@@ -624,6 +624,35 @@ NULL
   TRUE
 }
 
+#' Daemon task body: rewrite a streamed file as a COG, in place.
+#'
+#' One `gdal_translate` to the COG driver into a sibling temporary, its
+#' completeness checked, then moved over `path`. The read pool runs one
+#' per file of a distributed `write_tif(cog = TRUE)`; the host runs it
+#' itself otherwise.
+#'
+#' Internal; daemons reach it through `asNamespace("garry")`.
+#'
+#' @param path The streamed GeoTIFF.
+#' @param cl `gdal_translate` arguments.
+#' @return What failed (GDAL's reports, the first nearest the cause), or
+#'   an empty character vector.
+#' @keywords internal
+.daemon_cog_finalise <- function(path, cl) {
+  # a short name: GDAL's own temporaries extend it, and a name may be at
+  # the filesystem's limit
+  part <- tempfile("cog", tmpdir = dirname(path), fileext = ".tif")
+  res <- .gdal_attempt(gdal_translate_file(path, part, cl))
+  why <- c(
+    res$failed,
+    if (file.exists(part)) .gtiff_incomplete(part) else "GDAL wrote no file"
+  )
+  if (!length(why)) {
+    why <- gdal_place(part, path)
+  }
+  why
+}
+
 #' Daemon task body: close every output the writer holds open.
 #'
 #' Internal; daemons reach it through `asNamespace("garry")`.
@@ -741,6 +770,7 @@ NULL
   # nodes with NO other consumers -- a store value another stage still
   # reads must stay f32). Positions resolve through out_keys (the
   # content-addressed cache renames exports positionally after).
+  quantized <- logical(length(dev_res))
   if (!is.null(wq) && length(wq$keys)) {
     pos <- match(wq$keys, out_keys %||% names(dev_res))
     for (p2 in pos[!is.na(pos)]) {
@@ -751,9 +781,20 @@ NULL
         wq$nodata,
         wq$dtype
       )
+      quantized[[p2]] <- TRUE
     }
   }
-  res <- .sv_download_exports(dev_res)
+  # A quantized sink is only ever written, as raw digital numbers, as a
+  # fused sink's is (.apply_fuse). As an R integer array it left the
+  # single writer to slice and convert each band in R: 0.45 s a
+  # 14-band 1024 x 1024 chunk, against 0.15 s from raw.
+  res <- Map(
+    function(o, q) {
+      if (q) g_download_raw(o) else .sv_download_exports(list(o))[[1L]]
+    },
+    dev_res,
+    quantized
+  )
   if (!is.null(grow)) {
     res <- .sv_crop(res, grow)
   }
@@ -765,7 +806,9 @@ NULL
     names(res) <- out_keys
   }
   if (!is.null(edge)) {
-    for (k in names(edge$pads)) {
+    # A quantized sink's cells past the raster lie inside the pad its
+    # write trims (.exec_export_pad), so no file holds them.
+    for (k in setdiff(names(edge$pads), names(res)[quantized])) {
       res[[k]] <- .exec_mask_edge(
         res[[k]],
         edge$pads[[k]],

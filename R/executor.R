@@ -1153,7 +1153,10 @@ NULL
 # Quantize one sink chunk value on device (g_quantize: the ONE write
 # quantizer, so every route yields byte-identical digital numbers).
 # Only a sink no producer quantized reaches this: a cleared sink streams
-# straight to the file (.wq_stream_ok()).
+# straight to the file (.wq_stream_ok()). The digital numbers come back
+# raw whatever the value came as, as a producer's do
+# (.daemon_run_compute_shm): the write takes each band plane in one C
+# pass, where an R array is sliced and transposed band by band.
 .exec_quantize_value <- function(v, wq) {
   if (is.null(wq)) {
     return(v)
@@ -1163,8 +1166,7 @@ NULL
   } else {
     g_upload(v, "f32")
   }
-  q <- g_quantize(dev, wq$scale, wq$offset, wq$nodata, wq$dtype)
-  if (.sv_is(v)) g_download_raw(q) else g_download(q)
+  g_download_raw(g_quantize(dev, wq$scale, wq$offset, wq$nodata, wq$dtype))
 }
 
 # Create a sink's output as its write spec says.
