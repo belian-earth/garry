@@ -217,6 +217,19 @@
 
 ## Performance
 
+* A map that two or more maps, band stacks or exports of one stage read is
+  computed once a chunk. XLA's CPU compiler fused such a map's arithmetic
+  into every reader and kept the costly operations beneath it (gathers,
+  exponentials, divisions) in buffers of their own, which every reader then
+  read again. A stage of 14 yearly means of five table lookups, each read
+  three ways, held 70 lookups apart. A barrier now keeps the map in one
+  buffer, as a stage boundary would without the trip through the store:
+  that stage's kernels ran 3 times faster and its write took 28 s against
+  38 s, with the same cells. A map that a reduction reads takes no
+  barrier: XLA fuses it into the reduction's own pass, and a barrier there
+  cost a composite 5 %. Readers of a map now round as they would across a
+  stage boundary, where XLA's fused multiply-adds moved some by one unit
+  in the last place.
 * A warp of one remote file, or of a local VRT of remote files, fetches a
   window's source tiles in a few batched reads where its blocks would fetch
   them piecemeal. Each 512 x 128 block of the warped VRT was a source read of

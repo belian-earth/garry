@@ -1133,6 +1133,40 @@ g_expand <- function(x, axis, n) {
   aperm(arr, append(seq_along(d), length(d) + 1L, after = axis - 1L))
 }
 
+# An optimization barrier: XLA computes `x` into one buffer, and every
+# consumer reads that buffer instead of recomputing `x` inside its own
+# fusion. Off the trace it is the identity.
+.g_barrier <- function(x) {
+  if (!.g_traced(x)) {
+    return(x)
+  }
+  .barrier_prim()(x)
+}
+
+# The barrier primitive, made on first use in each process: a stage's
+# closure crosses to its daemons by reference to .g_barrier, and each
+# daemon makes its own.
+.barrier_prim <- function() {
+  p <- .garry_state$barrier_prim
+  if (is.null(p)) {
+    p <- anvl::new_primitive(
+      "garry_barrier",
+      function(x) {
+        prim <- .garry_state$barrier_prim
+        anvl::graph_desc_add(prim, list(x = x), infer_fn = function(x) {
+          list(x)
+        })[[1L]]
+      },
+      register = FALSE
+    )
+    p[["stablehlo"]] <- function(x, output_types) {
+      list(stablehlo::hlo_optimization_barrier(x, output_types = output_types))
+    }
+    .garry_state$barrier_prim <- p
+  }
+  p
+}
+
 # -- Pixel-matrix bridge (band-collapsing linear algebra) ----------------------
 
 # Row-major reshape of a traced array. anvl reshapes column-major and

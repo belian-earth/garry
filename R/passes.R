@@ -411,6 +411,44 @@ NULL
   length(.ring_windows(graph, s@members, s@input_nodes)) > 0L
 }
 
+# The map members a stage materialises at a barrier (.g_barrier): those
+# read two or more times within the stage, by maps, band stacks and
+# exports only. XLA CPU fuses a map's cheap arithmetic into each such
+# reader and materialises the costly ops beneath it (gathers, exps,
+# divides) one by one, so every reader re-reads each of those buffers and
+# recomputes the arithmetic over them: a map of five table lookups read
+# three ways became five buffers read three times. A barrier materialises
+# the map's value once instead, as a stage boundary would without the trip
+# through the store. A reduction, scan, window or model reads its input
+# through a fusion of its own, which recomputes a map more cheaply than
+# it reads one back: a barrier under a median and a max of one NDVI cube
+# cost 5 %. So a map with such a reader, and every reducer, is left to XLA.
+.stage_barrier_maps <- function(graph, members, exports) {
+  keys <- .key(members)
+  readers <- stats::setNames(vector("list", length(members)), keys)
+  for (id in members) {
+    for (p in unique(.key(graph_get(graph, id)@parents))) {
+      if (p %in% keys) {
+        readers[[p]] <- c(readers[[p]], list(graph_get(graph, id)))
+      }
+    }
+  }
+  exported <- .key(unlist(exports))
+  elementwise <- function(n) {
+    S7::S7_inherits(n, MapNode) || S7::S7_inherits(n, StackNode)
+  }
+  Filter(
+    function(id) {
+      k <- .key(id)
+      r <- readers[[k]]
+      length(r) + (k %in% exported) >= 2L &&
+        all(vapply(r, elementwise, logical(1))) &&
+        S7::S7_inherits(graph_get(graph, id), MapNode)
+    },
+    members
+  )
+}
+
 # Composed closure for a compute stage: runs members in ascending (topo)
 # order, returns the named list of exports. Each value carries a
 # remaining-pad count: inputs start at `halo + out_pad` (D22), focal
@@ -427,6 +465,9 @@ NULL
 # `input_nodes`, counted at the padded inputs; a member at a lower pad sits
 # `in_pad - pad` cells in from them.
 #
+# A map read two or more times, and only elementwise, is computed once,
+# behind a barrier (.stage_barrier_maps).
+#
 # The closure captures per-member SPECS extracted from the graph, never
 # the graph itself: a closure kernel crosses to its daemons, and a graph
 # capture multiplies the whole plan into every payload (see .slim_fn).
@@ -440,6 +481,7 @@ NULL
   out_pad = 0L
 ) {
   windows <- .ring_windows(graph, members, input_nodes)
+  barriers <- .stage_barrier_maps(graph, members, exports)
   specs <- lapply(members, function(id) {
     node <- graph_get(graph, id)
     if (S7::S7_inherits(node, MapNode) || S7::S7_inherits(node, FocalNode)) {
@@ -455,13 +497,14 @@ NULL
       halo = required_halo(node),
       dtype = node@grid@dtype,
       pdims = names(graph_get(graph, node@parents[[1L]])@grid@dims),
-      ring_dtype = if (id %in% windows) graph_get(graph, node@parents[[1L]])@grid@dtype
+      ring_dtype = if (id %in% windows) graph_get(graph, node@parents[[1L]])@grid@dtype,
+      barrier = id %in% barriers
     )
   })
   in_pad <- as.integer(halo + out_pad)
   force(input_nodes)
   force(exports)
-  rm(graph, members, halo, out_pad, windows)
+  rm(graph, members, halo, out_pad, windows, barriers)
   function(inputs) {
     vals <- new.env(parent = emptyenv())
     pads <- new.env(parent = emptyenv())
@@ -491,11 +534,11 @@ NULL
       # Every member holds its declared dtype, so a consumer reads the
       # same value inside a stage as across a boundary, and the planner
       # is free to place one wherever it pays.
-      assign(
-        .key(sp$id),
-        .g_as_declared(.eval_node(node, pv, parent_dim_names = sp$pdims), sp$dtype),
-        envir = vals
+      v <- .g_as_declared(
+        .eval_node(node, pv, parent_dim_names = sp$pdims),
+        sp$dtype
       )
+      assign(.key(sp$id), if (sp$barrier) .g_barrier(v) else v, envir = vals)
       assign(.key(sp$id), as.integer(out_pad), envir = pads)
     }
     stats::setNames(
