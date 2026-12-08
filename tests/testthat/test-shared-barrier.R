@@ -1,6 +1,7 @@
 # A map that two or more maps, band stacks or exports of a stage read is
 # computed once, behind an optimization barrier (.stage_barrier_maps);
-# nothing else takes one, and no value changes.
+# nothing else takes one. A reader then rounds as it would across a stage
+# boundary: XLA can no longer fuse a multiply-add through the map.
 
 .sb_tile <- function(m) {
   fixture_tile(
@@ -94,6 +95,13 @@ test_that("a map read once, and a shared reduction, take no barrier", {
   expect_false(is.null(s))
   expect_length(.stage_barrier_maps(p@graph, s@members, s@exports), 0L)
   expect_identical(.sb_count(.sb_src(p, s)), 0L)
+
+  # a map read by a map and a reduction: the reduction fuses it, so none
+  w <- lazy_map(lazy_stack(list(x, y)), fn = function(p) p * 3 - 1)
+  p <- plan_lazy(list(a = reduce_over(w, "median", "t"), b = w + 1))
+  s <- .sb_stage(p, w@node_id)
+  expect_false(is.null(s))
+  expect_length(.stage_barrier_maps(p@graph, s@members, s@exports), 0L)
 
   # a median read twice: XLA materialises a reduction itself
   m <- reduce_over(lazy_stack(list(x, y)), "median", "t")
