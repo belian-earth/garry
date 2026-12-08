@@ -103,7 +103,7 @@
   .ho_live()
 }
 
-test_that("an adopted read holds the files' bytes and fails as an R read does", {
+test_that("an adopted read holds the files' bytes, and a failed read frees its block", {
   dir <- withr::local_tempdir()
   cube <- array(as.numeric(1:60), c(3L, 4L, 5L))
   bins <- .ho_bins(dir, "b", cube)
@@ -111,13 +111,13 @@ test_that("an adopted read holds the files' bytes and fails as an R read does", 
   withr::defer(garry:::.gd_drop_inputs())
   got <- garry:::g_download_raw(a)
   expect_identical(attr(got, "gdim"), c(3L, 2L, 5L))
-  want <- .Call(
-    "garry_read_rows",
-    bins,
-    1 * 5 * 4,
-    2 * 5 * 4,
-    PACKAGE = "garry"
-  )
+  # rows 1 and 2 of each slice, as base R reads them
+  want <- unlist(lapply(bins, function(b) {
+    con <- file(b, "rb")
+    on.exit(close(con))
+    seek(con, 1 * 5 * 4)
+    readBin(con, "raw", 2 * 5 * 4)
+  }))
   expect_identical(as.raw(got), want)
   garry:::.gd_drop_inputs()
 
@@ -210,21 +210,56 @@ test_that("a mask task reads through adoption and writes each slice", {
   .ho_expect_deleted(kept$arrays, 1L)
 })
 
-test_that("a device reads through R's heap and gives the same cells", {
+test_that("a device adopts its reads too and gives the same cells", {
   dir <- withr::local_tempdir()
   cube <- array(as.numeric(seq_len(60L)^2), c(3L, 4L, 5L))
   bins <- .ho_bins(dir, "b", cube)
   .local_kernel_cache()
   adopted <- .ho_run(.ho_band_job("handover-cpu", bins, 4L, 5L))
   kept <- .ho_keep_inputs()
-  # No card here, so name the CPU as a device: that takes the device's branch.
+  # No card here, so name the CPU as a device: the task takes the device's
+  # path through the executor. Adoption picks its branch in C by platform;
+  # the copy a card makes is tested on the CPU below.
   testthat::local_mocked_bindings(
     .exec_device = function(device) "cpu",
     .package = "garry"
   )
-  uploaded <- .ho_run(.ho_band_job("handover-dev", bins, 4L, 5L))
-  expect_identical(as.raw(uploaded), as.raw(adopted))
-  expect_null(kept$arrays)
+  on_device <- .ho_run(.ho_band_job("handover-dev", bins, 4L, 5L))
+  expect_identical(as.raw(on_device), as.raw(adopted))
+  .ho_expect_deleted(kept$arrays, 1L)
+})
+
+test_that("a block a device copies goes once copied, while its array lives on", {
+  # No card here, so ask the CPU for a device's semantics: PJRT copies the
+  # block, and its done event releases the block when the copy lands.
+  dir <- withr::local_tempdir()
+  f <- file.path(dir, "b.bin")
+  writeBin(as.numeric(1:1024), f, size = 4L)
+  release <- .Call("garry_mem_release", PACKAGE = "garry")
+  expect_identical(.ho_drained(), 0)
+  mem <- .Call("garry_read_rows_aligned", f, 0, 4096, PACKAGE = "garry")
+  expect_identical(.ho_live(), 4096)
+  device <- pjrt::as_pjrt_device(anvl::default_device("pjrt"))
+  client <- pjrt::pjrt_client(pjrt::platform(device))
+  a <- anvl::nv_array(.Call(
+    "garry_pjrt_adopt",
+    client,
+    device,
+    mem,
+    4096,
+    release,
+    c(1, 1024),
+    FALSE,
+    PACKAGE = "garry"
+  ))
+  # released with the array still held, and the array has the bytes
+  expect_identical(.ho_drained(), 0)
+  expect_identical(as.raw(garry:::g_download_raw(a)), readBin(f, "raw", 4096L))
+  garry:::g_delete(a)
+  # the pointer was cleared: its finalizer frees nothing twice
+  rm(mem)
+  gc()
+  expect_identical(.ho_live(), 0)
 })
 
 test_that("a short read is loud and frees the reads before it", {

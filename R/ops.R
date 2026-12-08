@@ -356,31 +356,40 @@ g_upload_raw <- function(bytes, dtype, dim, device = NULL) {
   anvl::nv_array(bytes, shape = dim, dtype = dtype, byrow = TRUE, device = device)
 }
 
-#' Hand C memory to an AnvlArray with no copy.
+#' Hand C memory to an AnvlArray with no R copy.
 #'
 #' `mem` holds `prod(dim)` elements of `dtype` in ROW-major element order,
-#' aligned to 64 bytes. The array owns it from here: XLA reads those bytes
-#' in place, and [g_delete()] frees them with no gc. R's heap never holds
-#' them, so a read need not wait for a collection to go. This needs a CPU:
-#' a CUDA device holds its own copy, so its reads go through [g_upload_raw()].
+#' aligned to 64 bytes. The array owns it from here. On the CPU XLA reads
+#' those bytes in place and [g_delete()] frees them with no gc; on another
+#' device they are copied there once and freed as soon as the copy lands.
+#' R's heap never holds them, so a read need not wait for a collection to go.
 #'
 #' @param mem External pointer to the memory, cleared on success. Its
 #'   finalizer must do nothing on a null address.
 #' @param bytes Size of `mem`.
 #' @param release External pointer to the C function that frees `mem`. It
 #'   can run on an XLA thread, so it must not touch R.
-#' @param dtype garry dtype string (typically `"f32"`).
+#' @param dtype garry dtype string; only `"f32"` for now.
 #' @param dim Integer dims, `[nr, nc]` or `[t, nr, nc]`.
-#' @return An `AnvlArray` on the default device.
+#' @param device `NULL` for the default device, or the device to adopt onto.
+#' @return An `AnvlArray` on `device`.
 #' @keywords internal
-g_adopt_raw <- function(mem, bytes, release, dtype, dim) {
-  anvl::nv_array(pjrt::pjrt_buffer_adopt(
+g_adopt_raw <- function(mem, bytes, release, dtype, dim, device = NULL) {
+  if (!identical(dtype, "f32")) {
+    cli::cli_abort("Only {.val f32} memory can be adopted, not {.val {dtype}}.")
+  }
+  device <- pjrt::as_pjrt_device(device %||% anvl::default_device("pjrt"))
+  platform <- pjrt::platform(device)
+  anvl::nv_array(.Call(
+    "garry_pjrt_adopt",
+    pjrt::pjrt_client(platform),
+    device,
     mem,
-    bytes,
+    as.numeric(bytes),
     release,
-    dtype,
-    dim,
-    device = anvl::default_device("pjrt")
+    as.numeric(dim),
+    identical(platform, "cpu"),
+    PACKAGE = "garry"
   ))
 }
 

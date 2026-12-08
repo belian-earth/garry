@@ -222,19 +222,29 @@ test_that("no reading of RAM leaves the pipeline at full width", {
   expect_true(is.na(fit$work_mb))
 })
 
+# The bytes garry_read_rows_aligned() reads, through the adoption the direct
+# route makes. `bytes` is a multiple of 4.
+.read_rows <- function(paths, offset, bytes) {
+  mem <- .Call("garry_read_rows_aligned", paths, offset, bytes, PACKAGE = "garry")
+  release <- .Call("garry_mem_release", PACKAGE = "garry")
+  a <- garry:::g_adopt_raw(mem, length(paths) * bytes, release, "f32", length(paths) * bytes / 4)
+  on.exit(garry:::g_delete(a))
+  as.raw(garry:::g_download_raw(a))
+}
+
 test_that("rows of many files join into one cube, and a cube splits back", {
   dir <- withr::local_tempdir()
   paths <- file.path(dir, c("a.bin", "b.bin"))
   writeBin(as.raw(1:12), paths[[1L]])
   writeBin(as.raw(101:112), paths[[2L]])
-  got <- .Call("garry_read_rows", paths, 4, 4, PACKAGE = "garry")
+  got <- .read_rows(paths, 4, 4)
   expect_identical(got, as.raw(c(5:8, 105:108)))
   out <- file.path(dir, c("c.bin", "d.bin"))
   .Call("garry_write_parts", got, out, PACKAGE = "garry")
   expect_identical(readBin(out[[1L]], "raw", 8L), as.raw(5:8))
   expect_identical(readBin(out[[2L]], "raw", 8L), as.raw(105:108))
-  expect_error(.Call("garry_read_rows", paths, 10, 4, PACKAGE = "garry"), "short read")
-  expect_error(.Call("garry_read_rows", file.path(dir, "no.bin"), 0, 4, PACKAGE = "garry"), "cannot open")
+  expect_error(.read_rows(paths, 10, 4), "short read")
+  expect_error(.read_rows(file.path(dir, "no.bin"), 0, 4), "cannot open")
 })
 
 test_that("rows past 2 GiB of a file read", {
@@ -245,7 +255,7 @@ test_that("rows past 2 GiB of a file read", {
   seek(con, 2^31 + 4, rw = "write")
   writeBin(as.raw(1:4), con)
   close(con)
-  expect_identical(.Call("garry_read_rows", f, 2^31 + 4, 4, PACKAGE = "garry"), as.raw(1:4))
+  expect_identical(.read_rows(f, 2^31 + 4, 4), as.raw(1:4))
 })
 
 test_that("store.c takes a 64-bit off_t ahead of every header", {
