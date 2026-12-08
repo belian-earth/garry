@@ -36,10 +36,11 @@ test_that("g_* shape and bitwise ops match their oracles when traced", {
 
 test_that("g_lookup reads a table by code, traced as in R, with the default where a code has no entry", {
   tab <- c(10.5, 20.25, 30, 40.125, 50)                 # codes -3 to 1
-  codes <- matrix(c(-3, -2, -1, 0, 1, 2, NaN, -4, 1.9, -2.9, 1e9, -1e9), 3, 4)
-  # 1.9 and -2.9 are truncated toward zero; 2, -4, the huge codes and
-  # nodata have no entry
-  want <- matrix(c(10.5, 20.25, 30, 40.125, 50, NaN, NaN, NaN, 50, 20.25, NaN, NaN), 3, 4)
+  codes <- matrix(c(-3, -2, -1, 0, 1, 2, NaN, -4, 1.9, -2.9, 1e9, -1e9, 1e10, Inf, -Inf), 3, 5)
+  # 1.9 and -2.9 are truncated toward zero; 2, -4, nodata and the huge
+  # codes have no entry, those past the i32 range too (clamped before the
+  # cast, which would otherwise wrap them)
+  want <- matrix(c(10.5, 20.25, 30, 40.125, 50, NaN, NaN, NaN, 50, 20.25, NaN, NaN, NaN, NaN, NaN), 3, 5)
   f <- function(x) g_lookup(x, tab, lo = -3L)
   expect_identical(f(codes), want)
   expect_identical(.traced1(f, codes) + 0, want)
@@ -57,6 +58,10 @@ test_that("g_lookup reads a table by code, traced as in R, with the default wher
   expect_equal(.traced1(remap, cls), matrix(c(7, 8, 9, 255, 255, 9), 2, 3), ignore_attr = TRUE)
   expect_equal(g_lookup(cls, c(7, 8, 9), lo = 0L, dtype = "u8", default = 255), matrix(c(7, 8, 9, 255, 255, 9), 2, 3))
   expect_error(g_lookup(cls, c(7, 8, 9), dtype = "u8"), class = "garry_kernel_error")
+  # a table the dtype cannot hold: the kernel would cast it, R would not
+  expect_error(g_lookup(cls, c(7.7, 8, 9), lo = 0L, dtype = "u8", default = 0), class = "garry_kernel_error")
+  expect_error(g_lookup(cls, c(7, 300, 9), lo = 0L, dtype = "u8", default = 0), class = "garry_kernel_error")
+  expect_error(g_lookup(cls, c(7, 8, 9), lo = 0L, dtype = "u8", default = -1), class = "garry_kernel_error")
 
   # a cube keeps its shape
   cube <- array(rep(c(1, 2, 3, NaN), 6), c(2, 3, 4))

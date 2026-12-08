@@ -155,6 +155,38 @@ test_that("an f64 raster is quantized from its doubles, on the host and on the p
   expect_identical(dn(write_tif(a, tempfile(fileext = ".tif"), dtype = "i32", scale = 0.1, nodata = -1L, distributed = TRUE)), want)
 })
 
+test_that("an i32 raster is quantized from its integers, on the host and on the pools", {
+  # even values past 2^24, where f32 steps by 4 to 64: halved exactly in
+  # f64, a step or more away once narrowed
+  set.seed(6)
+  v <- matrix(2L * sample.int(2^29, 70 * 50), 50, 70)
+  f <- tempfile(fileext = ".tif")
+  ds <- gdalraster::create("GTiff", f, 70, 50, 1, "Int32", return_obj = TRUE)
+  ds$setGeoTransform(c(0, 10, 0, 500, 0, -10))
+  ds$setProjection(gdalraster::srs_to_wkt("EPSG:3857"))
+  ds$write(1, 0, 0, 70, 50, as.integer(t(v)))
+  ds$close()
+  want <- v %/% 2L
+  expect_gt(sum(round(as.numeric(g_download(g_upload(v, "f32"))) / 2) != want), 10)
+  dn <- function(p) {
+    d <- methods::new(gdalraster::GDALRaster, p)
+    on.exit(d$close())
+    matrix(d$read(1L, 0L, 0L, 70L, 50L, 70L, 50L), 50L, 70L, byrow = TRUE)
+  }
+  a <- lazy_source(f)
+  expect_identical(a@grid@dtype, "i32")
+  m <- lazy_map(a, fn = function(x) x * 1L, dtype = "i32")
+  w <- function(x, dist) {
+    dn(write_tif(x, tempfile(fileext = ".tif"), dtype = "i32", scale = 2, nodata = -1L, distributed = dist))
+  }
+  expect_identical(w(a, FALSE), want)
+  expect_identical(w(m, FALSE), want)
+  skip_on_cran()
+  local_pools(2, 1)
+  expect_identical(w(m, TRUE), want)
+  expect_identical(w(a, TRUE), want)
+})
+
 test_that("validation: quantize needs int dtype; sentinel must fit; no .vrt", {
   s <- .wt_src()
   x <- lazy_source(s$f) + 0
