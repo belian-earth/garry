@@ -807,7 +807,9 @@ NULL
   }
   if (!is.null(edge)) {
     # A quantized sink's cells past the raster lie inside the pad its
-    # write trims (.exec_export_pad), so no file holds them.
+    # write trims (.exec_export_pad), so no file holds them. The skip is
+    # required: .exec_mask_edge() materialises a store value, which cannot
+    # read a raw integer payload.
     for (k in setdiff(names(edge$pads), names(res)[quantized])) {
       res[[k]] <- .exec_mask_edge(
         res[[k]],

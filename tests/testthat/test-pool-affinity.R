@@ -134,10 +134,11 @@ test_that("pools keep to the CPUs this process may use", {
 })
 
 test_that("COG passes run on unmasked readers, and the masks return after", {
+  # four CPUs, as CI's runners have: two readers are masked to two each
   own <- garry:::.garry_cores()$cpus
-  skip_if(length(own) < 6L, "needs 6 CPUs")
+  skip_if(length(own) < 4L, "needs 4 CPUs")
   testthat::local_mocked_bindings(.garry_cores = function() {
-    list(logical = 6L, cpus = own[1:6])
+    list(logical = 4L, cpus = own[1:4])
   })
   local_pools(2, 1)
   before <- .cpu_lists("garry_read")
@@ -167,8 +168,8 @@ test_that("COG passes run on unmasked readers, and the masks return after", {
     distributed = TRUE
   )
   for (f in c("a.tif", "b.tif")) {
-    expect_identical(.cpus(readLines(file.path(seen, f))), own[1:6], info = f)
+    expect_identical(.cpus(readLines(file.path(seen, f))), own[1:4], info = f)
   }
   expect_identical(.cpu_lists("garry_read"), before)
-  expect_identical(garry:::.garry_state$reader_threads, 3L)
+  expect_identical(garry:::.garry_state$reader_threads, 2L)
 })

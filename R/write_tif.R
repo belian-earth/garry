@@ -248,11 +248,12 @@ write_tif <- function(
   # passes run unmasked, and the pool's masks return after them.
   k <- .garry_state$reader_threads
   if (!is.null(k)) {
-    .pool_affinity_lift(pids)
+    # registered first, so an interrupt during the lift still restores
     on.exit(
       .garry_state$reader_threads <- .pool_affinity_apply(pids, k),
       add = TRUE
     )
+    .pool_affinity_lift(pids)
   }
   hs <- lapply(work, function(w) {
     .task_mirai(
@@ -262,9 +263,32 @@ write_tif <- function(
       .compute = prof
     )
   })
-  # every pass ends before a failure is raised: none still writes into
-  # the temporary directory the failed write removes
-  got <- lapply(hs, .await_task, prof)
+  # An interrupt, or a pool found down, cancels the passes still queued,
+  # before the masks return.
+  on.exit(mirai::stop_mirai(hs), add = TRUE, after = FALSE)
+  # Every pass is awaited before a failure is raised, so one that fails
+  # leaves the others to finish rather than write into the temporary
+  # directory the failed write removes. A reader lost under a pass fails
+  # that pass (lost = "return"); a wait that finds the pool down cancels
+  # the passes left and raises once they have landed.
+  down <- NULL
+  got <- lapply(hs, function(h) {
+    if (!is.null(down)) {
+      return(NULL)
+    }
+    tryCatch(
+      .await_task(h, prof, lost = "return"),
+      garry_pool_error = function(e) {
+        down <<- e
+        mirai::stop_mirai(hs)
+        NULL
+      }
+    )
+  })
+  if (!is.null(down)) {
+    mirai::call_mirai(hs)
+    stop(down)
+  }
   for (i in seq_along(got)) {
     if (inherits(got[[i]], "errorValue")) {
       .task_abort(

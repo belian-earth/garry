@@ -166,7 +166,7 @@ local({
     list(a = x, b = x + 1, c = x - lazy_source(a$f))
   }
 
-  test_that("a distributed write finalises its COGs on the readers, as the host does", {
+  test_that("a distributed write's pooled COGs equal the host's", {
     tg <- .wt_three()
     .local_px(100, tg$a)
     dh <- withr::local_tempdir()
