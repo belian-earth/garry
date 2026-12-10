@@ -46,3 +46,25 @@ local_pools <- function(read, compute, ..., gdal_config = FALSE,
 .local_no_backoff <- function(env = parent.frame()) {
   testthat::local_mocked_bindings(runif = function(n, ...) numeric(n), .package = "stats", .env = env)
 }
+
+# garry's `name` is `fn` on every daemon of `prof` for the calling test, and
+# the real one again after it. A task resolves garry's functions in its
+# daemon's namespace, so a mock on the host never reaches one.
+.local_daemon_mock <- function(name, fn, prof, env = parent.frame()) {
+  garry:::.garry_abi_check(prof) # the guard would refuse a mock that skews
+  swap <- function(f) {
+    mirai::collect_mirai(mirai::everywhere(
+      {
+        ns <- asNamespace("garry")
+        unlockBinding(name, ns)
+        assign(name, f, envir = ns)
+      },
+      name = name,
+      f = f,
+      .compute = prof
+    ))
+  }
+  real <- get(name, envir = asNamespace("garry"))
+  swap(fn)
+  withr::defer(swap(real), envir = env)
+}

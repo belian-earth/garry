@@ -90,7 +90,8 @@ read back as nodata; choose \code{scale} and \code{offset} so the data fits.
 \code{cog = TRUE} streams to a tiled GeoTIFF, then finalises with one
 \code{gdal_translate} pass to the COG driver (which is copy-only by design:
 overviews precede full-res data). The extra sequential pass is the trade
-every COG producer makes.
+every COG producer makes. A distributed write of several files runs
+their passes at once, on the read pool.
 
 Every write builds in a hidden temporary directory, \code{.garry-write-XXXX},
 in the target's directory, and moves into place only when the whole run

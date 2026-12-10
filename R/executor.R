@@ -1156,7 +1156,10 @@ NULL
 # straight to the file (.wq_stream_ok()). A value that comes as an R array
 # goes back to the device at the float dtype that holds the sink's
 # (`dtype`): an f64 sink narrowed to f32 here would be quantized from other
-# numbers than the ones a daemon quantizes on device.
+# numbers than the ones a daemon quantizes on device. The digital numbers
+# come back raw whatever the value came as, as a producer's do
+# (.daemon_run_compute_shm): the write takes each band plane in one C
+# pass, where an R array is sliced and transposed band by band.
 .exec_quantize_value <- function(v, wq, dtype = "f32") {
   if (is.null(wq)) {
     return(v)
@@ -1166,8 +1169,7 @@ NULL
   } else {
     g_upload(v, .exact_float(dtype))
   }
-  q <- g_quantize(dev, wq$scale, wq$offset, wq$nodata, wq$dtype)
-  if (.sv_is(v)) g_download_raw(q) else g_download(q)
+  g_download_raw(g_quantize(dev, wq$scale, wq$offset, wq$nodata, wq$dtype))
 }
 
 # Create a sink's output as its write spec says.
