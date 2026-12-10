@@ -476,6 +476,84 @@ g_clamp <- function(x, lo, hi) {
   out
 }
 
+#' Look each value up in a table, elementwise.
+#'
+#' `x` holds codes: `lo` is the code of `table[[1L]]`, `lo + 1` of
+#' `table[[2L]]`, and so on. The result is `table`'s value at each code,
+#' at `dtype`. A code with no entry (nodata, or one outside the table)
+#' gives `default`, since a compiled kernel cannot raise an error.
+#'
+#' The table is any function of an integer-coded band, tabulated: a
+#' calibration curve over the stored codes of a scaled Int16 band, a
+#' class remap, a nonlinear decode. A fractional code is truncated toward
+#' zero, as [g_cast()] to an integer does.
+#'
+#' @param x Traced array or plain numeric of codes.
+#' @param table Numeric vector, one value per code from `lo`.
+#' @param lo The code of `table[[1L]]`.
+#' @param dtype Output dtype.
+#' @param default Value where a code has no entry: `NaN` (nodata), which
+#'   an integer `dtype` cannot hold, so name a value for one.
+#' @return Array shaped like `x`.
+#' @export
+g_lookup <- function(x, table, lo = 1L, dtype = "f32", default = NaN) {
+  stopifnot(
+    dtype_valid(dtype), is.numeric(table), length(table) >= 1L, !anyNA(lo),
+    is.numeric(lo), length(lo) == 1L, is.numeric(default), length(default) == 1L
+  )
+  n <- length(table)
+  if (.dtype_family(dtype) != "float") {
+    # A kernel casts the table and default to `dtype` and R's oracle does
+    # not, so refuse any value the cast would change.
+    rng <- if (dtype == "pred") c(0, 1) else .g_int_range[[dtype]] %||% c(-Inf, Inf)
+    held <- function(v) is.finite(v) & v == trunc(v) & v >= rng[[1L]] & v <= rng[[2L]]
+    if (!all(held(table)) || !held(default)) {
+      cli::cli_abort(
+        c(
+          "dtype {.val {dtype}} cannot hold every value of {.arg table} and {.arg default}.",
+          "i" = "Name whole numbers in its range, or look up at a float dtype."
+        ),
+        class = c("garry_kernel_error", "garry_error")
+      )
+    }
+  }
+  if (.g_traced(x)) {
+    sh <- .g_shape(x)
+    lo <- trunc(lo)
+    # the codes as integers. A float code is clamped to one step outside
+    # the table first, so the cast cannot overflow, and nodata is sent
+    # there too.
+    if (.g_is_integer(x)) {
+      nan <- NULL
+      i <- anvl::nv_convert(x, "i64")
+    } else {
+      nan <- anvl::nv_is_nan(x)
+      x <- anvl::nv_ifelse(nan, .g_scalar_like(x, lo - 1), x)
+      i <- anvl::nv_convert(anvl::nv_clamp(x, lo - 1, lo + n), "i32")
+    }
+    # the place in the table, from 1. A code with no entry reads the first
+    # and is replaced below: a gather outside the table is undefined.
+    i <- i - .g_scalar_like(i, lo - 1)
+    miss <- i < .g_scalar_like(i, 1) | i > .g_scalar_like(i, n)
+    if (!is.null(nan)) {
+      miss <- miss | nan
+    }
+    i <- anvl::nv_ifelse(miss, .g_scalar_like(i, 1), i)
+    tab <- anvl::nv_array(as.numeric(table), dtype = .to_anvl_dtype(dtype))
+    # flattened and restored row-major, free on the chunk's buffer: the
+    # gather is elementwise, so any order that inverts itself will do
+    out <- .g_reshape_rm(tab[.g_reshape_rm(i, prod(sh))], sh)
+    return(anvl::nv_ifelse(miss, anvl::nv_fill(default, sh, .to_anvl_dtype(dtype)), out))
+  }
+  lo <- trunc(lo)
+  i <- trunc(x) - lo + 1
+  ok <- !is.na(i) & i >= 1 & i <= n
+  out <- rep(default, length(x))
+  out[ok] <- table[i[ok]]
+  dim(out) <- dim(x)
+  out
+}
+
 # Integer output ranges for quantized sinks (mirrors GDAL's clamp at
 # the double -> integer band conversion).
 .g_int_range <- list(
@@ -491,11 +569,12 @@ g_clamp <- function(x, lo, hi) {
 #' The sink-side write transform `round((x - offset) / scale)` --
 #' clamped to `dtype`'s range (as GDAL's conversion would), with NaN
 #' mapped to `nodata` BEFORE the integer cast (casting NaN to an
-#' integer is undefined). Runs in f32 on the producer, so every
-#' execution route yields byte-identical digital numbers; the writer
-#' daemon then only writes.
+#' integer is undefined). Runs on the producer in the float that holds
+#' `x` exactly (f32 for f32 and integers up to 16 bits, f64 for f64 and
+#' wider integers), so every execution route yields byte-identical digital
+#' numbers; the writer daemon then only writes.
 #'
-#' @param x Traced f32 array (physical values; NaN = nodata).
+#' @param x Traced array (physical values; NaN = nodata).
 #' @param scale,offset Write quantization: `DN = round((x - offset) / scale)`.
 #' @param nodata Integer sentinel NaN maps to (must fit `dtype`).
 #' @param dtype Integer output dtype (`"u8"`, `"i8"`, `"i16"`, `"u16"`,
@@ -512,6 +591,13 @@ g_quantize <- function(x, scale, offset, nodata, dtype) {
   rng <- .g_int_range[[dtype]]
   if (is.null(rng)) {
     cli::cli_abort("unsupported quantize dtype {.val {dtype}}")
+  }
+  # An integer sink quantizes from the float that holds it, as the host
+  # quantizes one that reached it as an R array (.exec_quantize_value):
+  # left to promotion, an i32 meets the offset in f32 and loses its low
+  # bits past 2^24.
+  if (.g_is_integer(x)) {
+    x <- g_cast(x, .exact_float(.g_dtype(x)))
   }
   q <- g_round((x - offset) / scale)
   # Out-of-range values saturate at the dtype's limits; a sentinel on one
