@@ -398,9 +398,9 @@ local({
     tail <- 0L
     real <- garry:::.exec_quantize_value
     testthat::local_mocked_bindings(
-      .exec_quantize_value = function(v, wq) {
+      .exec_quantize_value = function(v, wq, ...) {
         tail <<- tail + !is.null(wq)
-        real(v, wq)
+        real(v, wq, ...)
       },
       .package = "garry"
     )

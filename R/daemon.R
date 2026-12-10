@@ -624,6 +624,35 @@ NULL
   TRUE
 }
 
+#' Daemon task body: rewrite a streamed file as a COG, in place.
+#'
+#' One `gdal_translate` to the COG driver into a sibling temporary, its
+#' completeness checked, then moved over `path`. The read pool runs one
+#' per file of a distributed `write_tif(cog = TRUE)`; the host runs it
+#' itself otherwise.
+#'
+#' Internal; daemons reach it through `asNamespace("garry")`.
+#'
+#' @param path The streamed GeoTIFF.
+#' @param cl `gdal_translate` arguments.
+#' @return What failed (GDAL's reports, the first nearest the cause), or
+#'   an empty character vector.
+#' @keywords internal
+.daemon_cog_finalise <- function(path, cl) {
+  # a short name: GDAL's own temporaries extend it, and a name may be at
+  # the filesystem's limit
+  part <- tempfile("cog", tmpdir = dirname(path), fileext = ".tif")
+  res <- .gdal_attempt(gdal_translate_file(path, part, cl))
+  why <- c(
+    res$failed,
+    if (file.exists(part)) .gtiff_incomplete(part) else "GDAL wrote no file"
+  )
+  if (!length(why)) {
+    why <- gdal_place(part, path)
+  }
+  why
+}
+
 #' Daemon task body: close every output the writer holds open.
 #'
 #' Internal; daemons reach it through `asNamespace("garry")`.
@@ -741,6 +770,7 @@ NULL
   # nodes with NO other consumers -- a store value another stage still
   # reads must stay f32). Positions resolve through out_keys (the
   # content-addressed cache renames exports positionally after).
+  quantized <- logical(length(dev_res))
   if (!is.null(wq) && length(wq$keys)) {
     pos <- match(wq$keys, out_keys %||% names(dev_res))
     for (p2 in pos[!is.na(pos)]) {
@@ -751,9 +781,20 @@ NULL
         wq$nodata,
         wq$dtype
       )
+      quantized[[p2]] <- TRUE
     }
   }
-  res <- .sv_download_exports(dev_res)
+  # A quantized sink is only ever written, as raw digital numbers, as a
+  # fused sink's is (.apply_fuse). As an R integer array it left the
+  # single writer to slice and convert each band in R: 0.45 s a
+  # 14-band 1024 x 1024 chunk, against 0.15 s from raw.
+  res <- Map(
+    function(o, q) {
+      if (q) g_download_raw(o) else .sv_download_exports(list(o))[[1L]]
+    },
+    dev_res,
+    quantized
+  )
   if (!is.null(grow)) {
     res <- .sv_crop(res, grow)
   }
@@ -765,7 +806,11 @@ NULL
     names(res) <- out_keys
   }
   if (!is.null(edge)) {
-    for (k in names(edge$pads)) {
+    # A quantized sink's cells past the raster lie inside the pad its
+    # write trims (.exec_export_pad), so no file holds them. The skip is
+    # required: .exec_mask_edge() materialises a store value, which cannot
+    # read a raw integer payload.
+    for (k in setdiff(names(edge$pads), names(res)[quantized])) {
       res[[k]] <- .exec_mask_edge(
         res[[k]],
         edge$pads[[k]],
@@ -969,31 +1014,29 @@ NULL
 }
 
 # Rows `[y0, y0 + h)` of every slice file, as one row-major f32 cube on the
-# device. On the CPU the read goes into C memory that the array adopts: XLA reads
-# those bytes in place, and .gd_drop_inputs() gives them back with no gc. A CUDA
-# device holds its own copy, so a read stays an R vector there.
+# device. The read goes into C memory that the array adopts, so R's heap never
+# holds it: on the CPU XLA reads those bytes in place and .gd_drop_inputs() gives
+# them back with no gc; on a device they are copied there once and go as soon as
+# the copy lands.
 .gd_upload_rows <- function(bins, y0, h, nx, dev) {
-  offset <- as.numeric(y0) * nx * 4
   len <- as.numeric(h) * nx * 4
-  dim <- c(length(bins), h, nx)
-  if (is.null(dev)) {
-    mem <- .Call(
-      "garry_read_rows_aligned",
-      bins,
-      offset,
-      len,
-      PACKAGE = "garry"
-    )
-    release <- .Call("garry_mem_release", PACKAGE = "garry")
-    a <- g_adopt_raw(mem, length(bins) * len, release, "f32", dim)
-    .gd_inputs$live <- c(.gd_inputs$live, list(a))
-    return(a)
-  }
-  bytes <- .Call("garry_read_rows", bins, offset, len, PACKAGE = "garry")
-  n <- length(bytes)
-  a <- g_upload_raw(bytes, "f32", dim, device = dev)
-  rm(bytes)
-  .gd_drop_reads(n)
+  mem <- .Call(
+    "garry_read_rows_aligned",
+    bins,
+    as.numeric(y0) * nx * 4,
+    len,
+    PACKAGE = "garry"
+  )
+  release <- .Call("garry_mem_release", PACKAGE = "garry")
+  a <- g_adopt_raw(
+    mem,
+    length(bins) * len,
+    release,
+    "f32",
+    c(length(bins), h, nx),
+    dev
+  )
+  .gd_inputs$live <- c(.gd_inputs$live, list(a))
   a
 }
 
@@ -1009,21 +1052,6 @@ NULL
   for (a in live) {
     g_delete(a)
   }
-  invisible(NULL)
-}
-
-# Hold a daemon's reads for a CUDA device under .daemon_gc_budget_mb. A read is as
-# big as the buffer that replaced it, and by now it has survived a collection, so
-# only a full pass frees it, 68 ms on a daemon. That is nothing against a big
-# read's kernel, but a joint strip uploads one small read per band: those wait
-# until they add up, and its `joint_cubes` count them.
-.gd_drop_reads <- function(bytes) {
-  acc <- (.daemon_gc_state$reads %||% 0) + bytes
-  if (acc >= .daemon_gc_budget_mb * 2^20) {
-    gc(FALSE)
-    acc <- 0
-  }
-  .daemon_gc_state$reads <- acc
   invisible(NULL)
 }
 
@@ -1054,8 +1082,8 @@ NULL
   rm(fm)
   .Call("garry_write_parts", r, job$out_bins, PACKAGE = "garry")
   unlink(job$free)
-  # counted: the mask written, and on a device the fmask batch read
-  bytes <- (1 + !is.null(dev)) * .payload_bytes(r)
+  # counted: the mask written; the read left with the task
+  bytes <- .payload_bytes(r)
   rm(r)
   .daemon_gc_after(bytes)
   invisible(TRUE)
@@ -1082,7 +1110,6 @@ NULL
   t0 <- proc.time()[["elapsed"]]
   on.exit(.gd_drop_inputs(), add = TRUE)
   dev <- .exec_device(k$dev)
-  n <- length(job$cubes[[1L]])
   nx <- k$nx
   y0 <- if (is.null(job$rows)) 0L else job$rows[[1L]]
   h <- if (is.null(job$rows)) k$ny else job$rows[[2L]]
@@ -1096,14 +1123,9 @@ NULL
   out <- g_download_raw(jf(inputs)[[1L]])
   attr(out, "gd_t") <- proc.time()[["elapsed"]] - t0
   attr(out, "gd_jit") <- (.kernel_stats$creates %||% 0L) - created0
-  # counted: on the CPU the output; on a device the strip's cubes
-  bytes <- if (is.null(dev)) {
-    length(out)
-  } else {
-    length(inputs) * 4 * as.numeric(n) * h * nx
-  }
+  # counted: the output; the reads left with the task
   rm(inputs)
-  .daemon_gc_after(bytes)
+  .daemon_gc_after(length(out))
   out
 }
 

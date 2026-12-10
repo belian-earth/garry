@@ -67,7 +67,7 @@ format conversion belong to GDAL at that boundary, not to the engine.
 You can install the development version of garry from
 [GitHub](https://github.com/belian-earth/garry). anvl, stablehlo and
 xlamisc come from the [r-xla r-universe](https://r-xla.r-universe.dev),
-which pak must be told about. pjrt comes from the `buffer-handover`
+which pak must be told about. pjrt comes from the `c-interface-0.7`
 branch of [belian-earth/pjrt](https://github.com/belian-earth/pjrt),
 named in garry’s `Remotes`, so pak builds it from source. That needs a
 C++20 compiler, the protobuf library and its compiler `protoc` (Debian

@@ -46,6 +46,56 @@ test_that("quantized i16 write: metadata, sentinel, half-step accuracy", {
   expect_equal(dn[!is.nan(s$m)], ref[!is.nan(s$m)])
 })
 
+test_that("a quantized sink leaves a compute task as raw digital numbers", {
+  # a 2 x 2 chunk at the raster's corner, padded by 1: every ring cell is
+  # past the raster
+  m <- matrix(
+    c(-1, 0.25, 1.5, NaN, 2, 3.75, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+    4,
+    4
+  )
+  rk <- paste0("rk-quant-", Sys.getpid())
+  on.exit(.daemon_shm_drop(rk), add = TRUE)
+  sh <- .daemon_run_compute_shm(
+    paste0("k-quant-", Sys.getpid()),
+    function(inp) list(q = inp[[1L]] * 2, f = inp[[1L]] + 1),
+    in_vals = list(list(k = m)),
+    in_keys = "k",
+    trims = 0L,
+    dtypes = "f32",
+    reg_key = rk,
+    out_keys = c("q", "f"),
+    edge = list(
+      pads = c(q = 1L, f = 1L),
+      core = data.frame(x_off = 0L, y_off = 0L, x_size = 2L, y_size = 2L),
+      gdims = c(x = 2L, y = 2L),
+      dtypes = c(q = "f32", f = "f32")
+    ),
+    wq = list(
+      scale = 0.5,
+      offset = 0,
+      nodata = -32768,
+      dtype = "i16",
+      keys = "q"
+    )
+  )
+  # the writer takes it as it is: no R array to slice and convert
+  expect_true(.sv_is(sh$q))
+  expect_identical(attr(sh$q, "gdt"), "i16")
+  want <- round(m * 2 / 0.5)
+  want[is.nan(m)] <- -32768
+  expect_identical(
+    .sv_plane_vec(sh$q, 1L, numeric(0), TRUE),
+    as.integer(t(want))
+  )
+  # the other export is a store value as before, its ring at nodata
+  f <- .sv_materialise(sh$f)
+  ring <- matrix(TRUE, 4, 4)
+  ring[2:3, 2:3] <- FALSE
+  expect_true(all(is.nan(f[ring])))
+  expect_equal(f[!ring], (m + 1)[!ring])
+})
+
 test_that("cog = TRUE produces COG layout and leaves no temps", {
   s <- .wt_src()
   p <- file.path(tempdir(), "wt-cog.tif")
@@ -107,6 +157,79 @@ local({
     expect_identical(md$grid@dtype, "i16")
     expect_identical(md$scale, 1e-4)
   })
+
+  # Three sinks of a compute stage (two files, so no read fuses them).
+  .wt_three <- function() {
+    a <- .wt_src(2)
+    b <- .wt_src(3)
+    x <- lazy_source(a$f) * lazy_source(b$f)
+    list(a = x, b = x + 1, c = x - lazy_source(a$f))
+  }
+
+  test_that("a distributed write's pooled COGs equal the host's", {
+    tg <- .wt_three()
+    .local_px(100, tg$a)
+    dh <- withr::local_tempdir()
+    dd <- withr::local_tempdir()
+    write_tif(
+      tg,
+      dh,
+      dtype = "i16",
+      scale = 1e-4,
+      nodata = -32768,
+      cog = TRUE,
+      distributed = FALSE
+    )
+    write_tif(
+      tg,
+      dd,
+      dtype = "i16",
+      scale = 1e-4,
+      nodata = -32768,
+      cog = TRUE,
+      distributed = TRUE
+    )
+    for (f in c("a.tif", "b.tif", "c.tif")) {
+      d <- methods::new(gdalraster::GDALRaster, file.path(dd, f))
+      expect_identical(d$getMetadataItem(0, "LAYOUT", "IMAGE_STRUCTURE"), "COG")
+      d$close()
+      expect_identical(
+        collect(lazy_source(file.path(dd, f)), distributed = FALSE),
+        collect(lazy_source(file.path(dh, f)), distributed = FALSE)
+      )
+    }
+    expect_setequal(
+      list.files(dd, all.files = TRUE, no.. = TRUE),
+      c("a.tif", "b.tif", "c.tif")
+    )
+  })
+
+  test_that("a COG pass that fails on a reader names its target and moves none", {
+    real <- garry:::.daemon_cog_finalise
+    .local_daemon_mock(
+      ".daemon_cog_finalise",
+      function(path, cl) {
+        if (basename(path) == "b.tif") "the disk is on fire" else real(path, cl)
+      },
+      "garry_read"
+    )
+    dd <- withr::local_tempdir()
+    err <- expect_error(
+      write_tif(
+        .wt_three(),
+        dd,
+        dtype = "i16",
+        scale = 1e-4,
+        nodata = -32768,
+        cog = TRUE,
+        distributed = TRUE
+      ),
+      class = "garry_write_error"
+    )
+    expect_match(conditionMessage(err), "b.tif", fixed = TRUE)
+    expect_match(conditionMessage(err), "the disk is on fire", fixed = TRUE)
+    expect_length(list.files(dd, all.files = TRUE, no.. = TRUE), 0L)
+  })
 })
 
 test_that("multi-export list form writes one file per sink (dir and cog)", {
@@ -123,6 +246,68 @@ test_that("multi-export list form writes one file per sink (dir and cog)", {
   db <- methods::new(gdalraster::GDALRaster, pv[["b"]])
   expect_identical(db$getMetadataItem(0, "LAYOUT", "IMAGE_STRUCTURE"), "COG")
   db$close()
+})
+
+test_that("an f64 raster is quantized from its doubles, on the host and on the pools", {
+  # values f32 cannot hold: at 5e4 a float is 0.004 apart, so a tenth of
+  # them would round to another step of 0.1 once narrowed
+  set.seed(5)
+  v <- matrix(runif(70 * 50, 0, 50000), 50, 70)
+  f <- tempfile(fileext = ".tif")
+  ds <- gdalraster::create("GTiff", f, 70, 50, 1, "Float64", return_obj = TRUE)
+  ds$setGeoTransform(c(0, 10, 0, 500, 0, -10))
+  ds$setProjection(gdalraster::srs_to_wkt("EPSG:3857"))
+  ds$write(1, 0, 0, 70, 50, as.numeric(t(v)))
+  ds$close()
+  want <- matrix(as.integer(round(v / 0.1)), 50, 70)
+  expect_gt(sum(round(as.numeric(g_download(g_upload(v, "f32"))) / 0.1) != want), 10)
+  dn <- function(p) {
+    d <- methods::new(gdalraster::GDALRaster, p)
+    on.exit(d$close())
+    matrix(d$read(1L, 0L, 0L, 70L, 50L, 70L, 50L), 50L, 70L, byrow = TRUE)
+  }
+  a <- lazy_source(f)
+  expect_identical(a@grid@dtype, "f64")
+  # a read-only plan, and a map over it
+  expect_identical(dn(write_tif(a, tempfile(fileext = ".tif"), dtype = "i32", scale = 0.1, nodata = -1L, distributed = FALSE)), want)
+  m <- lazy_map(a, fn = function(x) x * 1, dtype = "f64")
+  expect_identical(dn(write_tif(m, tempfile(fileext = ".tif"), dtype = "i32", scale = 0.1, nodata = -1L, distributed = FALSE)), want)
+  skip_on_cran()
+  local_pools(2, 1)
+  expect_identical(dn(write_tif(m, tempfile(fileext = ".tif"), dtype = "i32", scale = 0.1, nodata = -1L, distributed = TRUE)), want)
+  expect_identical(dn(write_tif(a, tempfile(fileext = ".tif"), dtype = "i32", scale = 0.1, nodata = -1L, distributed = TRUE)), want)
+})
+
+test_that("an i32 raster is quantized from its integers, on the host and on the pools", {
+  # even values past 2^24, where f32 steps by 4 to 64: halved exactly in
+  # f64, a step or more away once narrowed
+  set.seed(6)
+  v <- matrix(2L * sample.int(2^29, 70 * 50), 50, 70)
+  f <- tempfile(fileext = ".tif")
+  ds <- gdalraster::create("GTiff", f, 70, 50, 1, "Int32", return_obj = TRUE)
+  ds$setGeoTransform(c(0, 10, 0, 500, 0, -10))
+  ds$setProjection(gdalraster::srs_to_wkt("EPSG:3857"))
+  ds$write(1, 0, 0, 70, 50, as.integer(t(v)))
+  ds$close()
+  want <- v %/% 2L
+  expect_gt(sum(round(as.numeric(g_download(g_upload(v, "f32"))) / 2) != want), 10)
+  dn <- function(p) {
+    d <- methods::new(gdalraster::GDALRaster, p)
+    on.exit(d$close())
+    matrix(d$read(1L, 0L, 0L, 70L, 50L, 70L, 50L), 50L, 70L, byrow = TRUE)
+  }
+  a <- lazy_source(f)
+  expect_identical(a@grid@dtype, "i32")
+  m <- lazy_map(a, fn = function(x) x * 1L, dtype = "i32")
+  w <- function(x, dist) {
+    dn(write_tif(x, tempfile(fileext = ".tif"), dtype = "i32", scale = 2, nodata = -1L, distributed = dist))
+  }
+  expect_identical(w(a, FALSE), want)
+  expect_identical(w(m, FALSE), want)
+  skip_on_cran()
+  local_pools(2, 1)
+  expect_identical(w(m, TRUE), want)
+  expect_identical(w(a, TRUE), want)
 })
 
 test_that("validation: quantize needs int dtype; sentinel must fit; no .vrt", {

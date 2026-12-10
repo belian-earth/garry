@@ -153,6 +153,7 @@ reference:
   - g_cast
   - g_round
   - g_clamp
+  - g_lookup
   - g_fill
   - g_pad
   - g_pad_rb
