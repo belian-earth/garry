@@ -1,18 +1,17 @@
-# Hand C memory to an AnvlArray with no copy.
+# Hand C memory to an AnvlArray with no R copy.
 
 `mem` holds `prod(dim)` elements of `dtype` in ROW-major element order,
-aligned to 64 bytes. The array owns it from here: XLA reads those bytes
-in place, and
+aligned to 64 bytes. The array owns it from here. On the CPU XLA reads
+those bytes in place and
 [`g_delete()`](https://belian-earth.github.io/garry/reference/g_delete.md)
-frees them with no gc. R's heap never holds them, so a read need not
-wait for a collection to go. This needs a CPU: a CUDA device holds its
-own copy, so its reads go through
-[`g_upload_raw()`](https://belian-earth.github.io/garry/reference/g_upload_raw.md).
+frees them with no gc; on another device they are copied there once and
+freed as soon as the copy lands. R's heap never holds them, so a read
+need not wait for a collection to go.
 
 ## Usage
 
 ``` r
-g_adopt_raw(mem, bytes, release, dtype, dim)
+g_adopt_raw(mem, bytes, release, dtype, dim, device = NULL)
 ```
 
 ## Arguments
@@ -33,12 +32,16 @@ g_adopt_raw(mem, bytes, release, dtype, dim)
 
 - dtype:
 
-  garry dtype string (typically `"f32"`).
+  garry dtype string; only `"f32"` for now.
 
 - dim:
 
   Integer dims, `[nr, nc]` or `[t, nr, nc]`.
 
+- device:
+
+  `NULL` for the default device, or the device to adopt onto.
+
 ## Value
 
-An `AnvlArray` on the default device.
+An `AnvlArray` on `device`.
