@@ -310,6 +310,9 @@ implementation and PJRT.
 - [`g_clamp()`](https://belian-earth.github.io/garry/reference/g_clamp.md)
   : Clamp values to a closed range, elementwise.
 
+- [`g_lookup()`](https://belian-earth.github.io/garry/reference/g_lookup.md)
+  : Look each value up in a table, elementwise.
+
 - [`g_fill()`](https://belian-earth.github.io/garry/reference/g_fill.md)
   : Construct a constant-filled AnvlArray on the device.
 
