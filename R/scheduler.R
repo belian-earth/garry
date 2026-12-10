@@ -1307,21 +1307,18 @@ execute_plan_mirai <- function(
       # clipped to the grid, as the store and warm-up estimates are: the
       # plan-wide chunk dim can exceed a small grid
       modal <- .modal_chunk(s@chunks)
-      task_mb <- .stage_bytes_per_px(graph, s@members, s@input_nodes) *
+      # Priced as the chunking pass prices it: the inputs at their device
+      # bytes (mori maps the stored ones, so a daemon holds only its device
+      # copies), XLA's working copies and the exports with their downloads.
+      task_mb <- .stage_bytes_per_px(
+        graph,
+        s@members,
+        s@input_nodes,
+        s@exports
+      ) *
         prod(as.numeric(modal) + 2 * need) /
         2^20
-      # The /2 discount reflects mori's zero-copy shared INPUT mappings:
-      # the per-px estimate is calibrated for private R-double inputs, but
-      # under mori the inputs are shared and the resident cost is mostly
-      # the f32 device copies (~half). It does NOT apply to a scan stage,
-      # whose cost is dominated by the body's PRIVATE live f64 state cubes,
-      # not its inputs -- halving those under-counted the robust Kalman
-      # tail's working set and let the budget over-admit concurrent scan
-      # chunks. The planner's chunk sizing keeps the full figure.
       scans <- has_scan(s)
-      if (!scans) {
-        task_mb <- task_mb / 2
-      }
       # Edge chunks run the stage's modal kernel, warm from the
       # pre-drain compile, on inputs grown to the modal shape
       # (.sv_grow), instead of every daemon compiling a kernel for each

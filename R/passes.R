@@ -1679,8 +1679,13 @@ plan_lazy <- function(x) {
   # ---- Stage-merge pass -------------------------------------------------------
   protos <- .merge_stages(protos, graph, halos)
   # Chunks are sized on the stages as they stand here: a whole-chunk
-  # stage's summed footprint is not one kernel's working set.
-  chunk_dim <- .plan_chunk_dim(graph, protos)
+  # stage's summed footprint is not one kernel's working set. Each is
+  # priced with the exports it has here, as Phase B will set them.
+  chunk_dim <- .plan_chunk_dim(
+    graph,
+    protos,
+    .proto_exports(protos, .proto_refs(protos), sink_ids)
+  )
   # "auto"'s costs are measured on CPU
   if (
     identical(garry_opt("stage_merge"), "auto") &&
@@ -1696,37 +1701,16 @@ plan_lazy <- function(x) {
   # node id -> proto ids referencing it as an input. At ~2.5k stages
   # the per-stage Filter/unlist forms cost ~7 s of a 7.5 s plan.
   cons_idx <- vector("list", length(protos))
-  ref_stages <- new.env(parent = emptyenv())
   for (j in seq_along(protos)) {
     for (inp in protos[[j]]$inputs) {
       cons_idx[[inp]] <- c(cons_idx[[inp]], j)
     }
-    for (nid in protos[[j]]$input_nodes) {
-      k <- .key(nid)
-      ref_stages[[k]] <- c(ref_stages[[k]], j)
-    }
   }
-
-  # Exports: members referenced by other stages' input_nodes, plus tail.
+  ref_stages <- .proto_refs(protos)
+  exports <- .proto_exports(protos, ref_stages, sink_ids)
   for (i in seq_along(protos)) {
-    s <- protos[[i]]
-    s$members <- sort(s$members)
-    tail_id <- s$members[[length(s$members)]]
-    ext <- s$members[vapply(
-      s$members,
-      function(m) {
-        r <- ref_stages[[.key(m)]]
-        !is.null(r) && any(r != i)
-      },
-      logical(1)
-    )]
-    # Every requested sink node must leave its stage (multi-export).
-    s$exports <- sort(unique(c(
-      ext,
-      tail_id,
-      intersect(s$members, unname(sink_ids))
-    )))
-    protos[[i]] <- s
+    protos[[i]]$members <- sort(protos[[i]]$members)
+    protos[[i]]$exports <- exports[[i]]
   }
 
   for (i in seq_along(protos)) {
@@ -2054,31 +2038,39 @@ plan_lazy <- function(x) {
   c(1L, 1L)
 }
 
-# Per-pixel resident estimate for one stage's chunk task: ~2 f32
-# device copies of the widest member + input chunks held as R
-# doubles. Calibrated against a measured 55-layer median stage with
-# 110 inputs (~1.5 KB/px). An estimate, not a bound. Shared by the
-# chunking pass (worst stage caps chunk size) and the pooled
-# scheduler's compute-budget balancer (a mask chunk is ~30 B/px, a
-# stacked median ~1.3 KB/px: the budget is what lets many small
-# tasks and few big ones share the pool safely).
-.stage_bytes_per_px <- function(graph, members, input_nodes) {
-  outer_max <- max(vapply(
-    members,
-    function(id) .node_outer_nb(graph, id),
-    numeric(1)
-  ))
+# Per-pixel resident estimate for one stage's chunk task, in bytes: what
+# a compute daemon holds while the kernel runs. Its inputs as device
+# buffers; two working copies of the widest member, which is what XLA
+# keeps of a band stack before its reduction or of a map several members
+# read; and every export twice, as the kernel's output and as the copy
+# downloaded for the store. Each at the dtype the kernel holds it in, so
+# an f64 plane costs 8 B, an f32 one 4 and a u16 one 4 (its i32 carrier). Against XLA's buffer assignment for the compiled
+# kernels plus the downloads: an NDVI time series 336 B/px against 380, a
+# six-band stack median 960 against 960, a median of masked dates 200
+# against 104, three f64 six-band exports of table lookups 438 against
+# 392. An estimate, not a bound. Shared by the chunking pass (worst stage
+# caps chunk size) and the pooled scheduler's compute-budget balancer (a
+# mask chunk is ~20 B/px, a stacked median ~1 KB/px: the budget is what
+# lets many small tasks and few big ones share the pool safely).
+.stage_bytes_per_px <- function(graph, members, input_nodes, exports) {
+  # at the dtype the kernel holds: an unsigned value rides a wider carrier
+  dev <- function(id) {
+    g <- .node_grid(graph_get(graph, id))
+    .grid_planes(g) * max(8L, .dtype_width(.carrier_dtype(g@dtype))) / 8
+  }
+  widest <- max(vapply(members, dev, numeric(1)))
   # Inputs price their OUTER dims, not just their count: one coalesced
   # 145-band source input costs what 145 single-band inputs did.
-  in_px <- if (length(input_nodes) == 0L) {
-    1
-  } else {
-    sum(vapply(
-      input_nodes,
-      function(nid) .node_outer_nb(graph, nid),
-      numeric(1)
-    ))
-  }
+  ins <- sum(vapply(input_nodes, dev, numeric(1)))
+  outs <- sum(vapply(
+    exports,
+    function(id) {
+      dev(id) +
+        .node_outer_nb(graph, id) *
+          .store_bytes_of(.node_grid(graph_get(graph, id))@dtype)
+    },
+    numeric(1)
+  ))
   # A scan body holds far more than its output. A forward filter emits
   # ~7 (T, y, x) f64 state cubes that stay live for the step (kalman_llt).
   # A BIDIRECTIONAL smoother additionally keeps the whole forward set live
@@ -2116,7 +2108,7 @@ plan_lazy <- function(x) {
       numeric(1)
     )
   ))
-  8 * outer_max + 8 * max(1, in_px) + 16 + scan_px + patch_px
+  ins + 2 * widest + outs + scan_px + patch_px
 }
 
 # Per-pixel COMPUTE estimate for one stage's kernel, in flops. The
@@ -2213,6 +2205,39 @@ plan_lazy <- function(x) {
 # in double: native blocks of mixed strip widths overflow an int32 LCM
 .lcm2 <- function(a, b) as.numeric(a) / .gcd2(a, b) * b
 
+# Node id -> the protos that read it as an input node.
+.proto_refs <- function(protos) {
+  ref_stages <- new.env(parent = emptyenv())
+  for (j in seq_along(protos)) {
+    for (nid in protos[[j]]$input_nodes) {
+      k <- .key(nid)
+      ref_stages[[k]] <- c(ref_stages[[k]], j)
+    }
+  }
+  ref_stages
+}
+
+# Each proto's exports: members other stages read, its tail, and every
+# requested sink among its members (multi-export).
+.proto_exports <- function(protos, ref_stages, sink_ids) {
+  lapply(seq_along(protos), function(i) {
+    members <- sort(protos[[i]]$members)
+    ext <- members[vapply(
+      members,
+      function(m) {
+        r <- ref_stages[[.key(m)]]
+        !is.null(r) && any(r != i)
+      },
+      logical(1)
+    )]
+    sort(unique(c(
+      ext,
+      members[[length(members)]],
+      intersect(members, unname(sink_ids))
+    )))
+  })
+}
+
 # Plan-wide chunk dim: ONE spatial tiling for every stage, because the
 # executors align input chunks by index, so chunk tables must tile
 # identically across stages (sources with different native blocks
@@ -2220,15 +2245,17 @@ plan_lazy <- function(x) {
 # for garry_opt("chunk_target_px") but is capped by the per-worker RAM
 # budget against the WORST per-pixel footprint of any stage: a fused
 # stage holds device copies of its stacked members (outer dims, e.g.
-# t = 55) plus one input buffer per input node. Snapping uses the LCM
+# t = 55), one input buffer per input node and its exports
+# (.stage_bytes_per_px). Snapping uses the LCM
 # of all stages' native blocks per axis; incommensurable blocks fall
 # back to no snapping (alignment is correctness, block snap is only a
 # read optimisation).
-.plan_chunk_dim <- function(graph, protos) {
+.plan_chunk_dim <- function(graph, protos, exports) {
   bytes_per_px <- vapply(
-    protos,
-    function(s) {
-      .stage_bytes_per_px(graph, s$members, s$input_nodes)
+    seq_along(protos),
+    function(i) {
+      s <- protos[[i]]
+      .stage_bytes_per_px(graph, s$members, s$input_nodes, exports[[i]])
     },
     numeric(1)
   )

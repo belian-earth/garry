@@ -258,6 +258,20 @@
   cost a composite 5 %. Readers of a map now round as they would across a
   stage boundary, where XLA's fused multiply-adds moved some by one unit
   in the last place.
+* A compute task is priced at what its daemon holds: its inputs, two copies
+  of its widest member, and every export twice, as the kernel's output and
+  as the copy downloaded for the store, each at the dtype the kernel holds
+  it in. The chunking pass and the scheduler now use this one figure. The
+  old price counted the inputs and the widest member at 8 bytes a value and
+  left out the exports, and the scheduler halved it. A stage writing three
+  six-band f64 rasters from table lookups was priced at 80 MiB a chunk
+  against the 584 MiB it held, and a six-band stack median at 356 MiB
+  against 540 MiB. Under a 12 GB limit with eight compute daemons, that
+  lookup stage was killed for memory twice and now completes. Under 16 GB
+  the run-time RSS correction had cut the compute budget to one task; the
+  run now takes 54 s against 60 s. On medium HLS under 8 GB, the stack
+  median peaked at 5.7 GB against 7.2 GB in the same time. A run whose
+  compute budget does not bind admits as before.
 * A warp of one remote file, or of a local VRT of remote files, fetches a
   window's source tiles in a few batched reads where its blocks would fetch
   them piecemeal. Each 512 x 128 block of the warped VRT was a source read of
