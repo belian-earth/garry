@@ -2,9 +2,9 @@
 % Please edit documentation in R/ops.R
 \name{g_adopt_raw}
 \alias{g_adopt_raw}
-\title{Hand C memory to an AnvlArray with no copy.}
+\title{Hand C memory to an AnvlArray with no R copy.}
 \usage{
-g_adopt_raw(mem, bytes, release, dtype, dim)
+g_adopt_raw(mem, bytes, release, dtype, dim, device = NULL)
 }
 \arguments{
 \item{mem}{External pointer to the memory, cleared on success. Its
@@ -15,18 +15,20 @@ finalizer must do nothing on a null address.}
 \item{release}{External pointer to the C function that frees \code{mem}. It
 can run on an XLA thread, so it must not touch R.}
 
-\item{dtype}{garry dtype string (typically \code{"f32"}).}
+\item{dtype}{garry dtype string; only \code{"f32"} for now.}
 
 \item{dim}{Integer dims, \verb{[nr, nc]} or \verb{[t, nr, nc]}.}
+
+\item{device}{\code{NULL} for the default device, or the device to adopt onto.}
 }
 \value{
-An \code{AnvlArray} on the default device.
+An \code{AnvlArray} on \code{device}.
 }
 \description{
 \code{mem} holds \code{prod(dim)} elements of \code{dtype} in ROW-major element order,
-aligned to 64 bytes. The array owns it from here: XLA reads those bytes
-in place, and \code{\link[=g_delete]{g_delete()}} frees them with no gc. R's heap never holds
-them, so a read need not wait for a collection to go. This needs a CPU:
-a CUDA device holds its own copy, so its reads go through \code{\link[=g_upload_raw]{g_upload_raw()}}.
+aligned to 64 bytes. The array owns it from here. On the CPU XLA reads
+those bytes in place and \code{\link[=g_delete]{g_delete()}} frees them with no gc; on another
+device they are copied there once and freed as soon as the copy lands.
+R's heap never holds them, so a read need not wait for a collection to go.
 }
 \keyword{internal}

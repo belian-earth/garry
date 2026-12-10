@@ -294,11 +294,26 @@ local({
       if (n == 2L) stop("disk full")
       real(...)
     })
-    for (d in c(FALSE, TRUE)) {
-      n <- 0L
-      .wa_keeps(dir, write_tif(x, dir, cog = TRUE, distributed = d), "disk full", info = d)
-      expect_identical(n, 2L)
-    }
+    .wa_keeps(
+      dir,
+      write_tif(x, dir, cog = TRUE, distributed = FALSE),
+      "disk full"
+    )
+    expect_identical(n, 2L)
+    # a distributed write's translates run at once, on the readers
+    real_pass <- garry:::.daemon_cog_finalise
+    .local_daemon_mock(
+      ".daemon_cog_finalise",
+      function(path, cl) {
+        if (basename(path) == "b.tif") "disk full" else real_pass(path, cl)
+      },
+      "garry_read"
+    )
+    .wa_keeps(
+      dir,
+      write_tif(x, dir, cog = TRUE, distributed = TRUE),
+      "disk full"
+    )
   })
 
   test_that("a raw cube moves as a pair and reads from anywhere", {
