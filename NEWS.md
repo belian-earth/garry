@@ -13,6 +13,11 @@
   round-trip from its R double used to land one f32 away, which moved an
   interpolated lookup by one step in 0.006 to 0.3 % of Int16 cells. garry's
   test suite passes unchanged on this stack.
+* `write_tif()` with `scale` quantizes in double precision, so each value is
+  stored as its nearest digital number. In single precision 0.021 % of
+  reflectance values at `scale = 1e-4` were stored 1 from it, on CPU and CUDA
+  alike; those move by 1. The quantize pass takes as long on CPU; on a laptop
+  GPU, whose double precision is slow, 3 ms per 4 million cells against 0.2.
 * `geomedian()`, `medoid()` and custom reducers declaring `f32` over a band stack
   of time stacks take the direct route, so warped cells move. On small HLS a warped geomedian
   moved by a median of 0.22 DN, p99 12 DN and at most 1,277 DN, with the same NaN

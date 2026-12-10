@@ -95,6 +95,6 @@ test_that("the single route and the host quantizer share that cache", {
   n <- garry:::.daemon_jit_creates()
   invisible(collect(lazy_source(fixture_gradient_f32()) * 3.25, distributed = FALSE))
   expect_identical(garry:::.daemon_jit_creates(), n)
-  garry:::.g_quantize_jit(0.01, 0, -32768, "i16")
+  garry:::.g_quantize_jit(-32768, "i16")
   expect_length(ls(e, all.names = TRUE), 2L)
 })

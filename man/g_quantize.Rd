@@ -7,7 +7,7 @@
 g_quantize(x, scale, offset, nodata, dtype)
 }
 \arguments{
-\item{x}{Traced f32 array (physical values; NaN = nodata).}
+\item{x}{Traced array (physical values; NaN = nodata).}
 
 \item{scale, offset}{Write quantization: \code{DN = round((x - offset) / scale)}.}
 
@@ -23,8 +23,8 @@ Traced array of \code{dtype}.
 The sink-side write transform \code{round((x - offset) / scale)} --
 clamped to \code{dtype}'s range (as GDAL's conversion would), with NaN
 mapped to \code{nodata} BEFORE the integer cast (casting NaN to an
-integer is undefined). Runs in f32 on the producer, so every
-execution route yields byte-identical digital numbers; the writer
-daemon then only writes.
+integer is undefined). Runs on the producer in f64, so each value
+takes its nearest digital number and every execution route yields
+byte-identical ones; the writer daemon then only writes.
 }
 \keyword{internal}
