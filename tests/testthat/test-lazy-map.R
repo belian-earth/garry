@@ -68,3 +68,39 @@ test_that("dtype promotion and cross-graph merge behave like operators", {
   m <- gdal_read_window(f, 1L, 0L, 0L, 60L, 40L)
   expect_equal(got, 2 * m, tolerance = 1e-5, ignore_attr = "gis")
 })
+
+test_that("a table lookup runs in a map kernel, over nodata and through a sink's quantisation", {
+  f <- fixture_i16_nodata()                                # Int16, -9999 as nodata
+  m <- gdal_read_window(f, 1L, 0L, 0L, 70L, 50L)
+  a <- lazy_source(f)
+  # a curve over the stored codes, at f64 so the table's doubles survive
+  tab <- sqrt(0:6000) / 7
+  out <- lazy_map(a, a, dtype = "f64", fn = function(x, w) g_lookup(x, tab, lo = 0L, dtype = "f64") * g_cast(w, "f64"))
+  expect_identical(out@grid@dtype, "f64")
+  got <- collect(out)
+  want <- g_lookup(m, tab, lo = 0L) * m
+  expect_identical(is.nan(got), is.na(want))
+  expect_true(any(is.nan(got)))
+  ok <- !is.na(want)
+  expect_identical(got[ok], want[ok])
+
+  p <- tempfile(fileext = ".tif")
+  write_tif(out, p, dtype = "i32", scale = 0.1, nodata = -1L)
+  ds <- methods::new(gdalraster::GDALRaster, p)
+  q <- matrix(ds$read(1L, 0L, 0L, 70L, 50L, 70L, 50L), 50L, 70L, byrow = TRUE)
+  expect_identical(q[ok], as.integer(round(want[ok] / 0.1)))
+  expect_true(all(is.na(q[!ok])))                          # the sentinel, read as nodata
+  ds$close()
+
+  # the same numbers from a kernel on the pools, where the table travels
+  # in the closure
+  skip_on_cran()
+  local_pools(2, 1)
+  expect_identical(collect(out, distributed = TRUE), got)
+  pd <- tempfile(fileext = ".tif")
+  write_tif(out, pd, dtype = "i32", scale = 0.1, nodata = -1L, distributed = TRUE)
+  dd <- methods::new(gdalraster::GDALRaster, pd)
+  qd <- matrix(dd$read(1L, 0L, 0L, 70L, 50L, 70L, 50L), 50L, 70L, byrow = TRUE)
+  dd$close()
+  expect_identical(qd, q)
+})

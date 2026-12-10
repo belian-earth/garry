@@ -1014,31 +1014,29 @@ NULL
 }
 
 # Rows `[y0, y0 + h)` of every slice file, as one row-major f32 cube on the
-# device. On the CPU the read goes into C memory that the array adopts: XLA reads
-# those bytes in place, and .gd_drop_inputs() gives them back with no gc. A CUDA
-# device holds its own copy, so a read stays an R vector there.
+# device. The read goes into C memory that the array adopts, so R's heap never
+# holds it: on the CPU XLA reads those bytes in place and .gd_drop_inputs() gives
+# them back with no gc; on a device they are copied there once and go as soon as
+# the copy lands.
 .gd_upload_rows <- function(bins, y0, h, nx, dev) {
-  offset <- as.numeric(y0) * nx * 4
   len <- as.numeric(h) * nx * 4
-  dim <- c(length(bins), h, nx)
-  if (is.null(dev)) {
-    mem <- .Call(
-      "garry_read_rows_aligned",
-      bins,
-      offset,
-      len,
-      PACKAGE = "garry"
-    )
-    release <- .Call("garry_mem_release", PACKAGE = "garry")
-    a <- g_adopt_raw(mem, length(bins) * len, release, "f32", dim)
-    .gd_inputs$live <- c(.gd_inputs$live, list(a))
-    return(a)
-  }
-  bytes <- .Call("garry_read_rows", bins, offset, len, PACKAGE = "garry")
-  n <- length(bytes)
-  a <- g_upload_raw(bytes, "f32", dim, device = dev)
-  rm(bytes)
-  .gd_drop_reads(n)
+  mem <- .Call(
+    "garry_read_rows_aligned",
+    bins,
+    as.numeric(y0) * nx * 4,
+    len,
+    PACKAGE = "garry"
+  )
+  release <- .Call("garry_mem_release", PACKAGE = "garry")
+  a <- g_adopt_raw(
+    mem,
+    length(bins) * len,
+    release,
+    "f32",
+    c(length(bins), h, nx),
+    dev
+  )
+  .gd_inputs$live <- c(.gd_inputs$live, list(a))
   a
 }
 
@@ -1054,21 +1052,6 @@ NULL
   for (a in live) {
     g_delete(a)
   }
-  invisible(NULL)
-}
-
-# Hold a daemon's reads for a CUDA device under .daemon_gc_budget_mb. A read is as
-# big as the buffer that replaced it, and by now it has survived a collection, so
-# only a full pass frees it, 68 ms on a daemon. That is nothing against a big
-# read's kernel, but a joint strip uploads one small read per band: those wait
-# until they add up, and its `joint_cubes` count them.
-.gd_drop_reads <- function(bytes) {
-  acc <- (.daemon_gc_state$reads %||% 0) + bytes
-  if (acc >= .daemon_gc_budget_mb * 2^20) {
-    gc(FALSE)
-    acc <- 0
-  }
-  .daemon_gc_state$reads <- acc
   invisible(NULL)
 }
 
@@ -1099,8 +1082,8 @@ NULL
   rm(fm)
   .Call("garry_write_parts", r, job$out_bins, PACKAGE = "garry")
   unlink(job$free)
-  # counted: the mask written, and on a device the fmask batch read
-  bytes <- (1 + !is.null(dev)) * .payload_bytes(r)
+  # counted: the mask written; the read left with the task
+  bytes <- .payload_bytes(r)
   rm(r)
   .daemon_gc_after(bytes)
   invisible(TRUE)
@@ -1127,7 +1110,6 @@ NULL
   t0 <- proc.time()[["elapsed"]]
   on.exit(.gd_drop_inputs(), add = TRUE)
   dev <- .exec_device(k$dev)
-  n <- length(job$cubes[[1L]])
   nx <- k$nx
   y0 <- if (is.null(job$rows)) 0L else job$rows[[1L]]
   h <- if (is.null(job$rows)) k$ny else job$rows[[2L]]
@@ -1141,14 +1123,9 @@ NULL
   out <- g_download_raw(jf(inputs)[[1L]])
   attr(out, "gd_t") <- proc.time()[["elapsed"]] - t0
   attr(out, "gd_jit") <- (.kernel_stats$creates %||% 0L) - created0
-  # counted: on the CPU the output; on a device the strip's cubes
-  bytes <- if (is.null(dev)) {
-    length(out)
-  } else {
-    length(inputs) * 4 * as.numeric(n) * h * nx
-  }
+  # counted: the output; the reads left with the task
   rm(inputs)
-  .daemon_gc_after(bytes)
+  .daemon_gc_after(length(out))
   out
 }
 

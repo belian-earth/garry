@@ -3,9 +3,12 @@
 ## Breaking changes
 
 * garry needs anvl 0.6.0, stablehlo 0.6.0, S7 1.0.0 and belian-earth's pjrt
-  build 0.7.0.9100, which is pjrt 0.7.0 with `pjrt_buffer_delete()` and
-  `pjrt_buffer_adopt()`. anvl 0.6.0 needs pjrt 0.7.0, so the 0.6.0.9100 build
-  could no longer be installed beside it and the dependency solve failed.
+  build 0.7.0.9102, which is pjrt 0.7.0 with `pjrt_buffer_delete()` as
+  proposed in r-xla/pjrt#326 and a C interface for other packages. garry
+  adopts its reads through that interface, in its own C code, on any device;
+  it links to pjrt for the interface's header. anvl 0.6.0 needs pjrt 0.7.0,
+  so the 0.6.0.9100 build could no longer be installed beside it and the
+  dependency solve failed.
   stablehlo 0.6.0 prints f32 constants exactly: a constant that did not
   round-trip from its R double used to land one f32 away, which moved an
   interpolated lookup by one step in 0.006 to 0.3 % of Int16 cells. garry's
@@ -110,6 +113,15 @@
   `distributed` as `TRUE` or `FALSE` alone.
 
 ## New features
+
+* `g_lookup()` reads a table by code inside a kernel: `g_lookup(x, table, lo)`
+  gives `table`'s value at each code of `x`, `lo` being the code of its first
+  entry. Any function of an integer-coded band becomes one gather: a
+  calibration curve over the stored codes of a scaled Int16 band, a class
+  remap, a nonlinear decode. Until now a curve of 512 knots was written as
+  511 clamp terms. Nodata and a code outside the table give `default` (`NaN`),
+  since a compiled kernel cannot raise an error. At `dtype = "f64"` the result
+  is the table's own doubles.
 
 * `plan_reads()` lists where a plan reads its sources, without reading a
   pixel: each read window of each read stage, the source pixels behind it
@@ -246,11 +258,12 @@
   14 s on eight, 18 s against 37 s at 500 m, and 43 s against 64 s as one
   classic VRT. A Copernicus DEM tile onto UTM took 1.5 s against 1.9 s, its
   nine large tiles now fetched in one batch.
-* On the CPU a mask or band task of the direct route's pipeline reads its batch
-  or strip into C memory that XLA takes with no copy, and frees it on exit with no gc,
-  where a read in R's heap needs a full pass to go. Cells do not change. Reads
-  stay in R on a CUDA device, which holds its own copy, for a one-band composite
-  on the direct route, and on the scheduler.
+* A mask or band task of the direct route's pipeline reads its batch or strip
+  into C memory that XLA takes, where a read in R's heap needs a full pass to
+  go. On the CPU XLA takes it with no copy and the task frees it on exit; on a
+  CUDA device it is copied to the device once and goes as soon as that copy
+  lands. Either way no gc is needed, and cells do not change. Reads stay in R
+  for a one-band composite on the direct route, and on the scheduler.
 * The direct route translates a slice that needs no warp: one item on the grid's
   own pixels goes straight to its plane file, in about 40 % of a warp's time.
   Aligned medium HLS fell from 23.2 to 19.4 s for a median, 18.5 to 15.0 s for
@@ -443,6 +456,17 @@
   went from 53 s to 1.6 s, with identical results.
 
 ## Bug fixes
+
+* A quantized write of an `f64` raster quantizes its doubles. A chunk that
+  reached the host as an R array went back to the device as `f32` before
+  `scale` and `offset` were applied, so a plan declared `f64` was written from
+  narrowed values where a daemon quantized the same plan from the doubles: of
+  3,500 values up to 50,000 written as `i32` at `scale = 0.1`, 29 landed one
+  step away. The host now uploads at the float dtype that holds the sink's,
+  `f64` for `f64`, `i32` and wider. A daemon quantizing an integer sink did
+  its arithmetic in `f32` too, so an `i32` value past 2^24 lost its low bits
+  on every route; the quantizer now works in that same float, so host and
+  pools write the same, exact digital numbers.
 
 * garry works with S7 1.0.0 and needs it. Under S7 1.0.0, `method(op, sig) <- f`
   rebinds `op` to a placeholder when the generic is another package's, so the

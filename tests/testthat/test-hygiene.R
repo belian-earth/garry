@@ -135,19 +135,20 @@ test_that("gd task bodies report their transients to the deferred pass", {
   expect_true(file.exists(fx$shared))
 })
 
-test_that("on a device the deferred pass also counts the reads R held", {
+test_that("on a device the deferred pass counts what R holds, as on the CPU", {
   st <- garry:::.daemon_gc_state
   on.exit(st$bytes <- 0, add = TRUE)
   .local_kernel_cache()
-  # No card here, so name the CPU as a device: that takes the device's branch.
+  # No card here, so name the CPU as a device: the task takes the device's
+  # path through the executor, and adopts its reads as a card would.
   testthat::local_mocked_bindings(.exec_device = function(device) "cpu")
   dir <- withr::local_tempdir()
   fx <- .gc_fixture(dir)
   got <- .gc_run(fx, dir, "cpu", "k-gc-dev")
-  # The mask batch's two reads and its two masks written; the strip's three
-  # reads, which outweigh its median plane.
-  expect_equal(got[["mask"]], 2 * 2 * fx$plane)
-  expect_equal(got[["band"]], length(fx$strip) * fx$plane)
+  # A device adopts its reads too, so they take no gc: the two masks written,
+  # and the strip's one median plane.
+  expect_equal(got[["mask"]], 2 * fx$plane)
+  expect_equal(got[["band"]], fx$plane)
 })
 
 test_that("a cached pipeline kernel keeps no task's frame alive", {
