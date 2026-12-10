@@ -3,8 +3,8 @@
 ## Breaking changes
 
 * garry needs anvl 0.6.0, stablehlo 0.6.0, S7 1.0.0 and belian-earth's pjrt
-  build 0.7.0.9102, which is pjrt 0.7.0 with `pjrt_buffer_delete()` as
-  proposed in r-xla/pjrt#326 and a C interface for other packages. garry
+  build 0.8.0.9101, which is pjrt's development version with the C interface
+  proposed in r-xla/pjrt#329 and `pjrt_buffer_delete()` from #326. garry
   adopts its reads through that interface, in its own C code, on any device;
   it links to pjrt for the interface's header. anvl 0.6.0 needs pjrt 0.7.0,
   so the 0.6.0.9100 build could no longer be installed beside it and the

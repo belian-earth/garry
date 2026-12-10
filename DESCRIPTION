@@ -24,13 +24,13 @@ Imports:
     methods,
     mirai,
     mori,
-    pjrt (>= 0.7.0.9102),
+    pjrt (>= 0.8.0.9101),
     rlang,
     stablehlo (>= 0.6.0),
     wk,
     yyjsonr (>= 0.1.18)
 Remotes:
-    belian-earth/pjrt@c-interface-0.7
+    belian-earth/pjrt@c-interface-0.8
 Additional_repositories:
     https://r-xla.r-universe.dev
 LinkingTo:
