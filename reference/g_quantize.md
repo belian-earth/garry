@@ -3,8 +3,9 @@
 The sink-side write transform `round((x - offset) / scale)` – clamped to
 `dtype`'s range (as GDAL's conversion would), with NaN mapped to
 `nodata` BEFORE the integer cast (casting NaN to an integer is
-undefined). Runs in f32 on the producer, so every execution route yields
-byte-identical digital numbers; the writer daemon then only writes.
+undefined). Runs on the producer in f64, so each value takes its nearest
+digital number and every execution route yields byte-identical ones; the
+writer daemon then only writes.
 
 ## Usage
 
@@ -16,7 +17,7 @@ g_quantize(x, scale, offset, nodata, dtype)
 
 - x:
 
-  Traced f32 array (physical values; NaN = nodata).
+  Traced array (physical values; NaN = nodata).
 
 - scale, offset:
 

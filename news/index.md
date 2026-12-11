@@ -5,16 +5,23 @@
 ### Breaking changes
 
 - garry needs anvl 0.6.0, stablehlo 0.6.0, S7 1.0.0 and belian-earth’s
-  pjrt build 0.7.0.9102, which is pjrt 0.7.0 with `pjrt_buffer_delete()`
-  as proposed in r-xla/pjrt#326 and a C interface for other packages.
-  garry adopts its reads through that interface, in its own C code, on
-  any device; it links to pjrt for the interface’s header. anvl 0.6.0
-  needs pjrt 0.7.0, so the 0.6.0.9100 build could no longer be installed
-  beside it and the dependency solve failed. stablehlo 0.6.0 prints f32
-  constants exactly: a constant that did not round-trip from its R
-  double used to land one f32 away, which moved an interpolated lookup
-  by one step in 0.006 to 0.3 % of Int16 cells. garry’s test suite
-  passes unchanged on this stack.
+  pjrt build 0.8.0.9101, which is pjrt’s development version with the C
+  interface proposed in r-xla/pjrt#329 and `pjrt_buffer_delete()` from
+  \#326. garry adopts its reads through that interface, in its own C
+  code, on any device; it links to pjrt for the interface’s header. anvl
+  0.6.0 needs pjrt 0.7.0, so the 0.6.0.9100 build could no longer be
+  installed beside it and the dependency solve failed. stablehlo 0.6.0
+  prints f32 constants exactly: a constant that did not round-trip from
+  its R double used to land one f32 away, which moved an interpolated
+  lookup by one step in 0.006 to 0.3 % of Int16 cells. garry’s test
+  suite passes unchanged on this stack.
+- [`write_tif()`](https://belian-earth.github.io/garry/reference/write_tif.md)
+  with `scale` quantizes in double precision, so each value is stored as
+  its nearest digital number. In single precision 0.021 % of reflectance
+  values at `scale = 1e-4` were stored 1 from it, on CPU and CUDA alike;
+  those move by 1. The quantize pass takes as long on CPU; on a laptop
+  GPU, whose double precision is slow, 3 ms per 4 million cells against
+  0.2.
 - [`geomedian()`](https://belian-earth.github.io/garry/reference/geomedian.md),
   [`medoid()`](https://belian-earth.github.io/garry/reference/medoid.md)
   and custom reducers declaring `f32` over a band stack of time stacks

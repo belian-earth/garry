@@ -64,7 +64,7 @@ red <- lazy_source(f, band = 1L)
 # a 3 x 3 window mean; cells at the raster edge are NaN
 sm <- focal_map(red, radius = 1L, fn = function(sh) Reduce(`+`, sh) / length(sh))
 collect(sm)[1:3, 1:3]
-#> Error in confirm_plugin_install(platform, url): The "cpu" PJRT plugin needs to be downloaded for pjrt to work.
+#> Error in confirm_plugin_install(platform, url, dir): The "cpu" PJRT plugin needs to be downloaded for pjrt to work.
 #> ℹ Automatic downloads are not performed in non-interactive sessions.
 #> ℹ Set `PJRT_INSTALL` to "1" to allow the download, or set
 #>   `PJRT_PLUGIN_PATH_CPU` to a local plugin file.

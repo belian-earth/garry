@@ -101,12 +101,12 @@ directory, and `{group}` forms).
 ## Details
 
 `dtype` with `scale`/`offset` quantizes at the sink boundary: values are
-stored as `round((v - offset) / scale)` (round half to even) and the
-affine is written as band scale/offset metadata, so GDAL readers (QGIS,
-`lazy_source(scale = TRUE)`) recover physical values. An int16
-reflectance file is half the raw bytes of float32 and compresses far
-better. NaN demotes to `nodata`, which is stored in DN units and must
-sit outside the quantized data range.
+stored as `round((v - offset) / scale)` (in double precision, round half
+to even) and the affine is written as band scale/offset metadata, so
+GDAL readers (QGIS, `lazy_source(scale = TRUE)`) recover physical
+values. An int16 reflectance file is half the raw bytes of float32 and
+compresses far better. NaN demotes to `nodata`, which is stored in DN
+units and must sit outside the quantized data range.
 
 Integer outputs saturate: a value beyond the dtype's range is written as
 the nearest limit, without a warning. When `nodata` is one of those
@@ -154,7 +154,7 @@ red <- lazy_source(f, band = 1L)
 nir <- lazy_source(f, band = 3L)
 out <- tempfile(fileext = ".tif")
 write_tif((nir - red) / (nir + red), out)
-#> Error in confirm_plugin_install(platform, url): The "cpu" PJRT plugin needs to be downloaded for pjrt to work.
+#> Error in confirm_plugin_install(platform, url, dir): The "cpu" PJRT plugin needs to be downloaded for pjrt to work.
 #> ℹ Automatic downloads are not performed in non-interactive sessions.
 #> ℹ Set `PJRT_INSTALL` to "1" to allow the download, or set
 #>   `PJRT_PLUGIN_PATH_CPU` to a local plugin file.

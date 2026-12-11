@@ -67,7 +67,7 @@ ds <- lazy_dataset(f)
 # QA values 2 and 8 flag bad pixels
 masked <- apply_mask(ds, from = "qa", where = c(2, 8))
 sum(is.nan(collect(masked$red)))
-#> Error in confirm_plugin_install(platform, url): The "cpu" PJRT plugin needs to be downloaded for pjrt to work.
+#> Error in confirm_plugin_install(platform, url, dir): The "cpu" PJRT plugin needs to be downloaded for pjrt to work.
 #> ℹ Automatic downloads are not performed in non-interactive sessions.
 #> ℹ Set `PJRT_INSTALL` to "1" to allow the download, or set
 #>   `PJRT_PLUGIN_PATH_CPU` to a local plugin file.

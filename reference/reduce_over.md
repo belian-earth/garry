@@ -77,13 +77,13 @@ for order-preserving passes.
 f <- system.file("extdata", "garry-example.tif", package = "garry")
 red <- lazy_source(f, band = 1L)
 collect(reduce_over(red, "mean", c("x", "y")))
-#> Error in confirm_plugin_install(platform, url): The "cpu" PJRT plugin needs to be downloaded for pjrt to work.
+#> Error in confirm_plugin_install(platform, url, dir): The "cpu" PJRT plugin needs to be downloaded for pjrt to work.
 #> ℹ Automatic downloads are not performed in non-interactive sessions.
 #> ℹ Set `PJRT_INSTALL` to "1" to allow the download, or set
 #>   `PJRT_PLUGIN_PATH_CPU` to a local plugin file.
 stk <- lazy_stack(list(a = red, b = red * 2))
 dim(collect(reduce_over(stk, "median", "t")))
-#> Error in confirm_plugin_install(platform, url): The "cpu" PJRT plugin needs to be downloaded for pjrt to work.
+#> Error in confirm_plugin_install(platform, url, dir): The "cpu" PJRT plugin needs to be downloaded for pjrt to work.
 #> ℹ Automatic downloads are not performed in non-interactive sessions.
 #> ℹ Set `PJRT_INSTALL` to "1" to allow the download, or set
 #>   `PJRT_PLUGIN_PATH_CPU` to a local plugin file.
