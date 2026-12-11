@@ -12,7 +12,8 @@ NULL
 #' invisibly; `collect()` always returns the in-session array.
 #'
 #' `dtype` with `scale`/`offset` quantizes at the sink boundary: values
-#' are stored as `round((v - offset) / scale)` (round half to even) and
+#' are stored as `round((v - offset) / scale)` (in double precision, round
+#' half to even) and
 #' the affine is written as band scale/offset metadata, so GDAL readers
 #' (QGIS, `lazy_source(scale = TRUE)`) recover physical values. An int16
 #' reflectance file is half the raw bytes of float32 and compresses far

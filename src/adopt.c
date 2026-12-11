@@ -67,13 +67,6 @@ static void abandon(const PJRT_Api *api, PJRT_Buffer *b, PJRT_Event *done) {
   event_destroy(api, done);
 }
 
-/* pjrt's message for the call that just failed. Every interface call
- * clears it, so read it before the next one. */
-static void pjrt_fail(void) {
-  const char *e = pjrt_c_last_error();
-  Rf_error("pjrt: %s", e == NULL ? "unknown error" : e);
-}
-
 /* PJRT passes the callback ownership of `error`. */
 static void on_done(PJRT_Error *error, void *arg) {
   adopt_done *d = (adopt_done *) arg;
@@ -87,19 +80,18 @@ static void on_done(PJRT_Error *error, void *arg) {
  * it keeps the memory and `release` is not called. */
 SEXP garry_pjrt_adopt(SEXP client, SEXP device, SEXP mem, SEXP bytes_, SEXP release,
                       SEXP dims_, SEXP cpu_) {
-  /* pjrt is loaded by now (the R caller used it), so the interface can be
-   * checked against the version garry was built with. */
+  /* Checks once that the installed pjrt provides the interface version garry
+   * was built against. */
   static int checked = 0;
   if (!checked) {
     pjrt_c_api_init();
     checked = 1;
   }
   const PJRT_Api *api = pjrt_c_client_api(client);
-  if (api == NULL) pjrt_fail();
   PJRT_Client *c = pjrt_c_client(client);
-  if (c == NULL) pjrt_fail();
+  if (api == NULL || c == NULL) Rf_error("`client` is not a live PJRTClient");
   PJRT_Device *dev = pjrt_c_device(device);
-  if (dev == NULL) pjrt_fail();
+  if (dev == NULL) Rf_error("`device` is not a live PJRTDevice");
   void *data = R_ExternalPtrAddr(mem);
   void (*rel)(void *) = (void (*)(void *)) R_ExternalPtrAddrFn(release);
   if (data == NULL || rel == NULL) {
@@ -168,12 +160,10 @@ SEXP garry_pjrt_adopt(SEXP client, SEXP device, SEXP mem, SEXP bytes_, SEXP rele
 
   SEXP buf = PROTECT(pjrt_c_buffer_wrap(client, a.buffer));
   if (buf == R_NilValue) {
-    /* A failed wrap leaves the buffer with us. */
-    const char *e = pjrt_c_last_error();
-    snprintf(msg, sizeof msg, "%s", e == NULL ? "unknown error" : e);
+    /* A refused wrap leaves the buffer with us. */
     abandon(api, a.buffer, a.done_with_host_buffer);
     free(d);
-    Rf_error("pjrt: %s", msg);
+    Rf_error("pjrt did not take the adopted buffer");
   }
   PJRT_Event_OnReady_Args o = {0};
   o.struct_size = PJRT_Event_OnReady_Args_STRUCT_SIZE;

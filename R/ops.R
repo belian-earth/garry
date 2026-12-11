@@ -569,10 +569,9 @@ g_lookup <- function(x, table, lo = 1L, dtype = "f32", default = NaN) {
 #' The sink-side write transform `round((x - offset) / scale)` --
 #' clamped to `dtype`'s range (as GDAL's conversion would), with NaN
 #' mapped to `nodata` BEFORE the integer cast (casting NaN to an
-#' integer is undefined). Runs on the producer in the float that holds
-#' `x` exactly (f32 for f32 and integers up to 16 bits, f64 for f64 and
-#' wider integers), so every execution route yields byte-identical digital
-#' numbers; the writer daemon then only writes.
+#' integer is undefined). Runs on the producer in f64, so each value
+#' takes its nearest digital number and every execution route yields
+#' byte-identical ones; the writer daemon then only writes.
 #'
 #' @param x Traced array (physical values; NaN = nodata).
 #' @param scale,offset Write quantization: `DN = round((x - offset) / scale)`.
@@ -585,19 +584,27 @@ g_quantize <- function(x, scale, offset, nodata, dtype) {
   if (inherits(x, "AnvlArray") && length(nodata) == 1L) {
     # Called eagerly (the daemons quantize kernel outputs outside the
     # cached kernels), each operation below is its own device pass over
-    # the cube; jitted, they fuse into one.
-    return(.g_quantize_jit(scale, offset, nodata, dtype)(x))
+    # the cube; jitted, they fuse into one. scale and offset enter as
+    # inputs: XLA compiles a division by a constant as a multiply by its
+    # rounded reciprocal.
+    dev <- anvl::device(x)
+    return(.g_quantize_jit(nodata, dtype)(
+      x,
+      anvl::nv_scalar(scale, dtype = "f64", device = dev),
+      anvl::nv_scalar(offset, dtype = "f64", device = dev)
+    ))
   }
   rng <- .g_int_range[[dtype]]
   if (is.null(rng)) {
     cli::cli_abort("unsupported quantize dtype {.val {dtype}}")
   }
-  # An integer sink quantizes from the float that holds it, as the host
-  # quantizes one that reached it as an R array (.exec_quantize_value):
-  # left to promotion, an i32 meets the offset in f32 and loses its low
-  # bits past 2^24.
-  if (.g_is_integer(x)) {
-    x <- g_cast(x, .exact_float(.g_dtype(x)))
+  # Quantized in f64, the precision of the scale and offset GDAL records,
+  # so each value takes its nearest digital number. An f32 quotient is
+  # rounded before g_round sees it: 0.02 % of reflectance values at scale
+  # 1e-4 missed their nearest number, on CPU and CUDA alike. f64 also
+  # holds an i32 sink's every value.
+  if (.g_dtype(x) != "f64") {
+    x <- g_cast(x, "f64")
   }
   q <- g_round((x - offset) / scale)
   # Out-of-range values saturate at the dtype's limits; a sentinel on one
@@ -632,12 +639,13 @@ g_quantize <- function(x, scale, offset, nodata, dtype) {
   g_cast(q, dtype)
 }
 
-# One jitted g_quantize per quantization (anvl's jit cache keys each by
-# input shape), a kernel of this process's cache like any other.
-.g_quantize_jit <- function(scale, offset, nodata, dtype) {
+# One jitted g_quantize per nodata and dtype, for any scale and offset
+# (anvl's jit cache keys each by input shape), a kernel of this process's
+# cache like any other.
+.g_quantize_jit <- function(nodata, dtype) {
   .daemon_kernel(
-    rlang::hash(list("quantize", scale, offset, nodata, dtype)),
-    function(x) g_quantize(x, scale, offset, nodata, dtype)
+    rlang::hash(list("quantize", nodata, dtype)),
+    function(x, scale, offset) g_quantize(x, scale, offset, nodata, dtype)
   )
 }
 

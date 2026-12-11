@@ -75,7 +75,8 @@ invisibly; \code{collect()} always returns the in-session array.
 }
 \details{
 \code{dtype} with \code{scale}/\code{offset} quantizes at the sink boundary: values
-are stored as \code{round((v - offset) / scale)} (round half to even) and
+are stored as \code{round((v - offset) / scale)} (in double precision, round
+half to even) and
 the affine is written as band scale/offset metadata, so GDAL readers
 (QGIS, \code{lazy_source(scale = TRUE)}) recover physical values. An int16
 reflectance file is half the raw bytes of float32 and compresses far
