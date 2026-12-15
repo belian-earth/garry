@@ -12,8 +12,9 @@ NULL
 #' modelled (in-flight + resident) memory, with the fleet peak split by
 #' daemon role. Logs that carry them also report the calling process's
 #' peak anonymous RSS, the binding memory cgroup's peak usage against
-#' its limit, peak `/dev/shm` use, and the tightest compute admission
-#' budget. It answers "where did the time and memory go" for a
+#' its limit and the most clean page cache in that usage, which the
+#' kernel gives up on demand, peak `/dev/shm` use, and the tightest
+#' compute admission budget. It answers "where did the time and memory go" for a
 #' distributed run.
 #'
 #' @param path Path to a task-log CSV written by a distributed run.
@@ -26,8 +27,9 @@ NULL
 #'   the run's span), `max_concurrency`,
 #'   `drain_s`, `host_tail_s`,
 #'   `peak_model_mb`, `peak_rss_mb`, `peak_rss_by_role` (named MB),
-#'   `peak_host_mb`, `peak_cgroup_mb`, `cgroup_limit_mb`, `peak_shm_mb`
-#'   and `min_comp_budget_mb` (`NA` when the log has no such rows).
+#'   `peak_host_mb`, `peak_cgroup_mb`, `cgroup_limit_mb`,
+#'   `peak_cache_mb`, `peak_shm_mb` and `min_comp_budget_mb` (`NA` when
+#'   the log has no such rows).
 #'   Printed as a cli summary.
 #' @export
 garry_task_report <- function(path) {
@@ -226,6 +228,7 @@ garry_task_report <- function(path) {
   peak_host_mb <- col_max("host")
   peak_cgroup_mb <- col_max("cgroup")
   cgroup_limit_mb <- col_max("cgroup", "store_mb", min)
+  peak_cache_mb <- col_max("cache")
   peak_shm_mb <- col_max("shm")
   min_comp_budget_mb <- col_max("budget", "mb", min)
 
@@ -295,7 +298,11 @@ garry_task_report <- function(path) {
         round(peak_cgroup_mb),
         " of ",
         round(cgroup_limit_mb),
-        " MB; peak /dev/shm ",
+        " MB",
+        if (is.finite(peak_cache_mb)) {
+          paste0(" (clean page cache up to ", round(peak_cache_mb), " MB)")
+        },
+        "; peak /dev/shm ",
         round(peak_shm_mb),
         " MB; tightest compute budget ",
         round(min_comp_budget_mb),
@@ -341,6 +348,7 @@ garry_task_report <- function(path) {
     peak_host_mb = peak_host_mb,
     peak_cgroup_mb = peak_cgroup_mb,
     cgroup_limit_mb = cgroup_limit_mb,
+    peak_cache_mb = peak_cache_mb,
     peak_shm_mb = peak_shm_mb,
     min_comp_budget_mb = min_comp_budget_mb
   ))

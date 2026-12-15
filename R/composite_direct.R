@@ -1287,17 +1287,19 @@ NULL
 # A block's cubes are on tmpfs together until its strips land, so one that tmpfs
 # cannot hold is known here, ahead of its first fetch, and not as a short write
 # or a cgroup kill partway through. What tmpfs can take is as in .store_budget(),
-# which throttles and can afford to leave active page cache out. This stops the
-# run, so it counts that cache too: the kernel gives it up when tmpfs grows. This
-# reads live space, as .gd_block_rows() must not: it moves no window. With no
-# /dev/shm the cubes are on disk, which this does not bound.
+# except that a budget keeps .cgroup_cache_avail()'s margin, and this stops the
+# run, so it counts all of the page cache: the kernel gives it up, written back if
+# dirty, when tmpfs grows. This reads live space, as .gd_block_rows() must not:
+# it moves no window. With no /dev/shm the cubes are on disk, which this does
+# not bound.
 .gd_block_check <- function(spec, rows, mask_rows) {
   free <- .garry_shm_free_mb()
   if (is.na(free)) {
     return(invisible(NULL))
   }
   cg <- .garry_cgroup_mem()
-  free <- min(free, cg$avail + cg$active_file, na.rm = TRUE)
+  room <- cg$limit - cg$current + cg$clean_cache + cg$dirty_cache
+  free <- min(free, room, na.rm = TRUE)
   need <- .gd_block_mb(spec, rows, mask_rows)
   if (need > free) {
     need <- round(need)

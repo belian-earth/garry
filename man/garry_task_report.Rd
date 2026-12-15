@@ -19,8 +19,9 @@ run's daemon count and utilisation, its busy seconds over daemons x
 the run's span), \code{max_concurrency},
 \code{drain_s}, \code{host_tail_s},
 \code{peak_model_mb}, \code{peak_rss_mb}, \code{peak_rss_by_role} (named MB),
-\code{peak_host_mb}, \code{peak_cgroup_mb}, \code{cgroup_limit_mb}, \code{peak_shm_mb}
-and \code{min_comp_budget_mb} (\code{NA} when the log has no such rows).
+\code{peak_host_mb}, \code{peak_cgroup_mb}, \code{cgroup_limit_mb},
+\code{peak_cache_mb}, \code{peak_shm_mb} and \code{min_comp_budget_mb} (\code{NA} when
+the log has no such rows).
 Printed as a cli summary.
 }
 \description{
@@ -32,7 +33,8 @@ host-tail split, and the peak measured (per-daemon anonymous RSS) vs
 modelled (in-flight + resident) memory, with the fleet peak split by
 daemon role. Logs that carry them also report the calling process's
 peak anonymous RSS, the binding memory cgroup's peak usage against
-its limit, peak \verb{/dev/shm} use, and the tightest compute admission
-budget. It answers "where did the time and memory go" for a
+its limit and the most clean page cache in that usage, which the
+kernel gives up on demand, peak \verb{/dev/shm} use, and the tightest
+compute admission budget. It answers "where did the time and memory go" for a
 distributed run.
 }

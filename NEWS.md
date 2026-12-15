@@ -489,6 +489,13 @@
 
 ## Bug fixes
 
+* In a container, a `systemd` scope or a SLURM step, garry counts all of the
+  clean page cache as available memory, less a margin of 2 GiB (or half the
+  cache, if that is smaller). It counted only the kernel's inactive list, and
+  pages read twice move to the active list. A run in a 240 GiB container that
+  had read about 210 GB of cubes twice saw about 2 GB of compute budget and cut
+  its resident reads from 4,096 to 1,613 MB, with about 210 GB there to reclaim.
+  Dirty pages and `/dev/shm` still count as used.
 * A quantized write of an `f64` raster quantizes its doubles. A chunk that
   reached the host as an R array went back to the device as `f32` before
   `scale` and `offset` were applied, so a plan declared `f64` was written from
@@ -929,6 +936,9 @@
   mask, band strips and warm-ups, with memory samples) and the
   scheduler's writes and kernel warm-ups, each with start and end times.
   Without `garry.task_log` none of this costs anything.
+* The task log's memory samples gain `cache` rows: the page cache within the
+  container's usage, clean (`mb`) and dirty or in writeback (`store_mb`).
+  `garry_task_report()` prints its peak and returns it as `peak_cache_mb`.
 
 # garry 0.1.0
 

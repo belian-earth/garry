@@ -188,7 +188,9 @@
   # write, rss (per-daemon anon-RSS sample, key = pid, pool = its role),
   # model (modelled in-flight + resident MB), host (the calling
   # process's anon RSS, key = pid), cgroup (usage and limit of the
-  # binding memory cgroup as mb / store_mb), shm (/dev/shm used MB),
+  # binding memory cgroup as mb / store_mb), cache (the page cache in
+  # that usage, clean as mb and dirty or in writeback as store_mb), shm
+  # (/dev/shm used MB),
   # budget (compute / read admission budgets as mb / store_mb),
   # drain_end, host_end. garry_task_report() summarises a log. NULL
   # disables.
