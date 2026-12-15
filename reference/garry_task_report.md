@@ -8,9 +8,11 @@ counts and run/queue-wait quantiles, maximum concurrency, the drain vs
 host-tail split, and the peak measured (per-daemon anonymous RSS) vs
 modelled (in-flight + resident) memory, with the fleet peak split by
 daemon role. Logs that carry them also report the calling process's peak
-anonymous RSS, the binding memory cgroup's peak usage against its limit,
-peak `/dev/shm` use, and the tightest compute admission budget. It
-answers "where did the time and memory go" for a distributed run.
+anonymous RSS, the binding memory cgroup's peak usage against its limit
+and the most clean page cache in that usage, which the kernel gives up
+on demand, peak `/dev/shm` use, and the tightest compute admission
+budget. It answers "where did the time and memory go" for a distributed
+run.
 
 ## Usage
 
@@ -34,6 +36,6 @@ and p50 run seconds over every run, and the last run's daemon count and
 utilisation, its busy seconds over daemons x the run's span),
 `max_concurrency`, `drain_s`, `host_tail_s`, `peak_model_mb`,
 `peak_rss_mb`, `peak_rss_by_role` (named MB), `peak_host_mb`,
-`peak_cgroup_mb`, `cgroup_limit_mb`, `peak_shm_mb` and
+`peak_cgroup_mb`, `cgroup_limit_mb`, `peak_cache_mb`, `peak_shm_mb` and
 `min_comp_budget_mb` (`NA` when the log has no such rows). Printed as a
 cli summary.
