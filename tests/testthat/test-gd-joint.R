@@ -106,10 +106,19 @@ local({
     x <- reduce_over(.gj_cube(), geomedian(4L), over = "t")
     want <- collect(x, distributed = TRUE)
     whole <- garry:::.gd_block_mb(.cd_spec(collect(x, plan_only = TRUE)), 40L, 40L)
-    room <- function(shm, cgroup, rows, env = parent.frame(), active = 0) {
+    # `cgroup` MB the kernel could give tmpfs, `cache` of them page cache
+    room <- function(shm, cgroup, rows, env = parent.frame(), cache = 0) {
       testthat::local_mocked_bindings(
         .garry_shm_free_mb = function() shm,
-        .garry_cgroup_mem = function(...) list(avail = cgroup, active_file = active),
+        .garry_cgroup_mem = function(...) {
+          list(
+            avail = cgroup - cache / 2,
+            current = 1e6 - cgroup + cache,
+            limit = 1e6,
+            clean_cache = cache / 2,
+            dirty_cache = cache / 2
+          )
+        },
         .gd_block_rows = function(spec) rows,
         .package = "garry",
         .env = env
@@ -130,9 +139,13 @@ local({
     expect_s3_class(err, "garry_error")
     # a cgroup pays for tmpfs however large the mount
     stops(1e6, whole / 2)
-    # active page cache gives way to tmpfs, so it does not stop a block that fits
-    room(1e6, whole / 2, 40L, active = whole / 2)
-    expect_null(garry:::.gd_block_check(.cd_spec(collect(x, plan_only = TRUE)), 40L, 40L))
+    # page cache gives way to tmpfs, all of it, so it does not stop a block that fits
+    sp <- .cd_spec(collect(x, plan_only = TRUE))
+    room(1e6, whole, 40L, cache = whole)
+    expect_null(garry:::.gd_block_check(sp, 40L, 40L))
+    # and it counts once
+    room(1e6, whole * 0.9, 40L, cache = whole * 0.9)
+    expect_error(garry:::.gd_block_check(sp, 40L, 40L), class = "garry_memory_error")
     runs(whole, NA_real_)
     runs(1e6, whole)
     # with no tmpfs nothing is pinned on it

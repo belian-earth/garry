@@ -112,7 +112,8 @@ test_that("cgroup headroom: a namespaced container reads its limit at the root",
   writeLines(as.character(100000 * mb), file.path(root, "memory.current"))
   writeLines(c("anon 1", paste("inactive_file", 20000 * mb), paste("active_file", 3000 * mb)),
              file.path(root, "memory.stat"))
-  expect_equal(.garry_cgroup_avail_mb(root, self), 160000)
+  # 23000 of clean cache, less the 2048 margin
+  expect_equal(.garry_cgroup_avail_mb(root, self), 160952)
   cg <- garry:::.garry_cgroup_mem(root, self)
   expect_equal(cg$current, 100000)
   expect_equal(cg$limit, 240000)
@@ -146,6 +147,104 @@ test_that("cgroup headroom: v1 and hybrid hosts read the memory controller", {
   writeLines("9:cpuset,memory:/docker/abc", self)
   lvl("", 6000 * mb, 1000 * mb)
   expect_equal(.garry_cgroup_avail_mb(root, self), 5000)
+})
+
+# A v2 or v1 cgroup of `limit` and `current` GiB with `stat` GiB of cache,
+# named as v2 names it, at a container's mount root.
+.cache_cgroup <- function(version, limit, current, stat, env = parent.frame()) {
+  root <- withr::local_tempdir(.local_envir = env)
+  self <- file.path(root, "self")
+  bytes <- function(x) formatC(x * 2^30, format = "f", digits = 0)
+  dir <- root
+  files <- c("memory.max", "memory.current")
+  if (version == "v1") {
+    dir <- file.path(root, "memory")
+    dir.create(dir)
+    files <- c("memory.limit_in_bytes", "memory.usage_in_bytes")
+    names(stat) <- paste0("total_", sub("^file_", "", names(stat)))
+    # the cgroup's own counts, which leave out its children
+    stat <- c(inactive_file = 0, active_file = 0, dirty = 0, writeback = 0, stat)
+  }
+  writeLines(if (version == "v1") "9:memory:/docker/abc" else "0::/", self)
+  writeLines(bytes(limit), file.path(dir, files[[1L]]))
+  writeLines(bytes(current), file.path(dir, files[[2L]]))
+  writeLines(paste(names(stat), bytes(stat)), file.path(dir, "memory.stat"))
+  .garry_cgroup_mem(root, self)
+}
+
+test_that("cgroup headroom: cache read twice is as free as cache read once", {
+  # a 240 GiB container whose cubes were each read more than once
+  gib <- 1024
+  stat <- c(inactive_file = 5, active_file = 205, file_dirty = 1)
+  for (v in c("v2", "v1")) {
+    cg <- .cache_cgroup(v, 240, 238, stat)
+    expect_equal(cg$clean_cache, 209 * gib, info = v)
+    expect_equal(cg$dirty_cache, 1 * gib, info = v)
+    expect_equal(cg$active_file, 205 * gib, info = v)
+    # 2 free and 209 clean, less the margin; the inactive list alone gave 7
+    expect_equal(cg$avail, 211 * gib - .cgroup_cache_margin_mb, info = v)
+    # writeback comes off as dirty pages do
+    wb <- .cache_cgroup(v, 240, 238, c(stat, file_writeback = 3))
+    expect_equal(cg$avail - wb$avail, 3 * gib, info = v)
+
+    testthat::local_mocked_bindings(
+      .garry_darwin_avail_mb = function(...) 250 * gib,
+      .garry_cgroup_avail_mb = function(...) cg$avail,
+      .garry_shm_free_mb = function() 100 * gib
+    )
+    b <- .store_budget(4096, 64, 1000, 0.6)
+    expect_equal(b$read, 4096, info = v)
+    expect_equal(b$pool, 0.6 * cg$avail, info = v)
+    expect_false(b$tight, info = v)
+  }
+})
+
+test_that("cgroup headroom: the cache margin holds, and never goes under the inactive list", {
+  margin <- .cgroup_cache_margin_mb
+  expect_equal(.cgroup_cache_avail(1e5, 0), 1e5 - margin)
+  # a small cache keeps half, as the kernel's MemAvailable does
+  expect_equal(.cgroup_cache_avail(1000, 0), 500)
+  expect_equal(.cgroup_cache_avail(0, 0), 0)
+  # an inactive list that is all there is, or is mostly dirty
+  expect_equal(.cgroup_cache_avail(1000, 1000), 1000)
+  expect_equal(.cgroup_cache_avail(100, 1000), 1000)
+})
+
+test_that("cgroup headroom: what the store holds on tmpfs is not free", {
+  # shmem is charged to the cgroup and counted in neither file list
+  gib <- 1024
+  cg <- .cache_cgroup("v2", 240, 239.75, c(anon = 20, shmem = 219.75, file = 219.75))
+  expect_equal(cg$clean_cache, 0)
+  expect_equal(cg$avail, 0.25 * gib)
+  testthat::local_mocked_bindings(
+    .garry_darwin_avail_mb = function(...) 250 * gib,
+    .garry_cgroup_avail_mb = function(...) cg$avail,
+    .garry_shm_free_mb = function() 100 * gib
+  )
+  expect_true(.store_budget(4096, 64, 1000, 0.6)$tight)
+  # and a full mount binds however much cache the cgroup could give up
+  testthat::local_mocked_bindings(
+    .garry_cgroup_avail_mb = function(...) 209 * gib,
+    .garry_shm_free_mb = function() 600
+  )
+  b <- .store_budget(4096, 64, 1000, 0.6)
+  expect_equal(b$read, 1000 + 600 - .shm_headroom_mb)
+  testthat::local_mocked_bindings(.garry_shm_free_mb = function() 100)
+  expect_true(.store_budget(4096, 64, 1000, 0.6)$tight)
+})
+
+test_that("the task log samples the cgroup's cache beside its usage", {
+  testthat::local_mocked_bindings(
+    .garry_cgroup_mem = function(...) {
+      list(avail = 1, current = 900, limit = 1000, active_file = 1, clean_cache = 700, dirty_cache = 20)
+    }
+  )
+  rows <- list()
+  .task_log_memory(function(event, key, mb = "", store_mb = "", ...) {
+    rows[[event]] <<- c(mb, store_mb)
+  })
+  expect_equal(rows$cgroup, c(900, 1000))
+  expect_equal(rows$cache, c(700, 20))
 })
 
 test_that("a full store admits one kernel task per daemon, one assemble alone", {

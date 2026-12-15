@@ -178,12 +178,14 @@ NULL
 }
 
 # The memory cgroup level whose limit binds this process, in MB:
-# list(avail, current, limit), where avail is the tightest
-# (limit - usage + inactive file cache) over the process's cgroup and
-# every ancestor with a finite limit, and current/limit belong to that
-# level. NULL when no level is limited. A limit file that is there and
-# will not read or parse aborts (.cgroup_lines()): only a level without
-# one, or one holding "max", is unlimited. /proc/meminfo reports the HOST, so inside a container, a SLURM step or
+# list(avail, current, limit, active_file, clean_cache, dirty_cache),
+# where avail is the tightest (limit - usage + .cgroup_cache_avail())
+# over the process's cgroup and every ancestor with a finite limit, and
+# the rest belong to that level. clean_cache and dirty_cache split its
+# page cache, active and inactive. NULL when no level is limited. A limit
+# file that is there and will not read or parse aborts (.cgroup_lines()):
+# only a level without one, or one holding "max", is unlimited.
+# /proc/meminfo reports the HOST, so inside a container, a SLURM step or
 # a systemd scope it can report tens of free GB while this process is a
 # breath away from its own limit -- budgeting on it would overcommit
 # straight into a cgroup OOM kill. Limits often sit on an ancestor
@@ -210,14 +212,14 @@ NULL
     return(NULL)
   }
   f <- if (lv$v1) {
-    c(
-      "memory.limit_in_bytes",
-      "memory.usage_in_bytes",
-      "total_inactive_file",
-      "total_active_file"
-    )
+    c("memory.limit_in_bytes", "memory.usage_in_bytes")
   } else {
-    c("memory.max", "memory.current", "inactive_file", "active_file")
+    c("memory.max", "memory.current")
+  }
+  keys <- if (lv$v1) {
+    c("total_inactive_file", "total_active_file", "total_dirty", "total_writeback")
+  } else {
+    c("inactive_file", "active_file", "file_dirty", "file_writeback")
   }
   # NA when the level has no such file, Inf for "max"
   read1 <- function(p) {
@@ -227,14 +229,21 @@ NULL
     v <- .cgroup_lines(p, 1L)
     if (identical(v, "max")) Inf else .cgroup_number(v, p)
   }
-  stat1 <- function(dir, name) {
+  # `keys` of the level's memory.stat in MB, read once so that they agree;
+  # 0 for one it lacks
+  stats <- function(dir) {
     p <- file.path(dir, "memory.stat")
-    if (!file.exists(p)) {
-      return(0)
-    }
-    key <- paste0("^", name, " ")
-    v <- sub(key, "", grep(key, .cgroup_lines(p), value = TRUE))
-    if (length(v)) .cgroup_number(v[[1L]], p) else 0
+    ln <- if (file.exists(p)) .cgroup_lines(p) else character(0)
+    vapply(
+      keys,
+      function(name) {
+        key <- paste0("^", name, " ")
+        v <- sub(key, "", grep(key, ln, value = TRUE))
+        if (length(v)) .cgroup_number(v[[1L]], p) / 2^20 else 0
+      },
+      numeric(1),
+      USE.NAMES = FALSE
+    )
   }
   best <- NULL
   for (dir in lv$dirs) {
@@ -244,17 +253,48 @@ NULL
     if (is.na(mx) || is.na(cur) || mx >= 2^60) {
       next
     }
-    avail <- max(0, (mx - cur + stat1(dir, f[[3L]])) / 2^20)
+    st <- stats(dir)
+    cache <- st[[1L]] + st[[2L]]
+    dirty <- min(cache, st[[3L]] + st[[4L]])
+    avail <- max(
+      0,
+      (mx - cur) / 2^20 + .cgroup_cache_avail(cache - dirty, st[[1L]])
+    )
     if (is.null(best) || avail < best$avail) {
       best <- list(
         avail = avail,
         current = cur / 2^20,
         limit = mx / 2^20,
-        active_file = stat1(dir, f[[4L]]) / 2^20
+        active_file = st[[2L]],
+        clean_cache = cache - dirty,
+        dirty_cache = dirty
       )
     }
   }
   best
+}
+
+# MB of a cgroup's page cache that an allocation may take. A task that
+# reaches the limit reclaims clean file pages itself, before any OOM kill,
+# whichever LRU list they are on: pages read twice go active, and a run
+# that had read 210 GB of cubes twice under a 240 GB limit was left a
+# compute budget of about 2.4 GB. So clean cache counts whole, less a
+# margin, in the form of the kernel's MemAvailable: min(half the cache, a
+# fixed headroom).
+#
+# The margin holds what is reclaimable but should stay: the mapped pages
+# of R, GDAL and XLA, which are on these lists too and would only fault
+# back in. It also covers what may be allocated between two readings
+# without being priced: one reader's window set holds up to about 2.4 GB.
+# Budgets commit garry.exec_ram_fraction of the answer, so a wide pool's
+# growth has that share as well.
+#
+# Never under the inactive list alone, which the kernel takes first,
+# writing back what is dirty on it. tmpfs is not in any of these figures:
+# shmem pages sit on the anon lists, so a full store still uses up `avail`.
+.cgroup_cache_margin_mb <- 2048
+.cgroup_cache_avail <- function(clean, inactive) {
+  max(inactive, clean - min(clean / 2, .cgroup_cache_margin_mb))
 }
 
 # A kernel-written cgroup or /proc file, whose failure leaves a limit

@@ -263,12 +263,14 @@ test_that("garry_task_report summarises role, host, cgroup, shm and budget rows"
     "2.000,rss,103,comp,,400,,",
     "2.000,host,99,,,700,,",
     "2.000,cgroup,-,,,2000,8000,",
+    "2.000,cache,-,,,1200,30,",
     "2.000,shm,-,,,300,,",
     "2.000,budget,-,,,4000,1000,",
     "3.000,rss,101,read,,20,,",
     "3.000,rss,103,comp,,900,,",
     "3.000,host,99,,,650,,",
     "3.000,cgroup,-,,,2500,8000,",
+    "3.000,cache,-,,,900,0,",
     "3.000,shm,-,,,200,,",
     "3.000,budget,-,,,576,1000,",
     "3.100,drain_end,-,,,,,",
@@ -281,6 +283,7 @@ test_that("garry_task_report summarises role, host, cgroup, shm and budget rows"
   expect_equal(r$peak_host_mb, 700)
   expect_equal(r$peak_cgroup_mb, 2500)
   expect_equal(r$cgroup_limit_mb, 8000)
+  expect_equal(r$peak_cache_mb, 1200)
   expect_equal(r$peak_shm_mb, 300)
   expect_equal(r$min_comp_budget_mb, 576)
 })

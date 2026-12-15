@@ -405,7 +405,8 @@ NULL
 # One memory sample for the task log, every row at `time` (the report
 # sums a sweep's rows): each daemon's anon RSS (key = pid, pool = its
 # role), the calling process's, the binding cgroup's usage against its
-# limit, and /dev/shm in use.
+# limit and the page cache in that usage (clean, and dirty or in
+# writeback), and /dev/shm in use.
 .task_log_memory <- function(log_line, time = Sys.time()) {
   roles <- .garry_state$pid_role %||% character(0)
   for (p in .garry_state$pool_pids) {
@@ -432,6 +433,13 @@ NULL
       "-",
       mb = round(cg$current, 1),
       store_mb = round(cg$limit, 1),
+      time = time
+    )
+    log_line(
+      "cache",
+      "-",
+      mb = round(cg$clean_cache, 1),
+      store_mb = round(cg$dirty_cache, 1),
       time = time
     )
   }
@@ -523,7 +531,9 @@ NULL
 # them against MemoryMax while host df still shows free space), so free
 # space is the MINIMUM of the mount and the cgroup headroom: without the
 # cgroup term the backstop never fires inside a confined run and the
-# scope thrashes at its ceiling. NULL when RAM cannot be read
+# scope thrashes at its ceiling. That headroom counts page cache, which
+# gives way to tmpfs, but never tmpfs itself, whose pages the kernel keeps
+# on the anon lists. NULL when RAM cannot be read
 # (.garry_ram_avail_mb() warns), which leaves the budgets open.
 .shm_headroom_mb <- 512
 .store_budget <- function(cfg, floor_mb, resident_mb, mem_frac) {
