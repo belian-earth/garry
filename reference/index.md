@@ -139,6 +139,9 @@ collect().
 - [`focal_map()`](https://belian-earth.github.io/garry/reference/focal_map.md)
   : Focal (stencil) op.
 
+- [`focal_stat()`](https://belian-earth.github.io/garry/reference/focal_stat.md)
+  : Moving-window statistic.
+
 - [`focal_kernel()`](https://belian-earth.github.io/garry/reference/focal_kernel.md)
   : Linear focal op with an explicit kernel (differentiable).
 

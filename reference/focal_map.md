@@ -11,7 +11,7 @@ and the `g_*` vocabulary
 ## Usage
 
 ``` r
-focal_map(x, fn, radius, bands = NULL)
+focal_map(x, fn, radius, bands = NULL, offsets = NULL)
 ```
 
 ## Arguments
@@ -33,6 +33,13 @@ focal_map(x, fn, radius, bands = NULL)
 
   `LazyDataset` only: bands to apply to (default: all value bands).
 
+- offsets:
+
+  The shifts `fn` receives, when it needs fewer than the full square: a
+  two-column matrix of whole numbers, one row (dy, dx) per shift, each
+  within `radius`. `fn` receives them in row order. A column window 21
+  rows tall then builds 21 shifts, not 441.
+
 ## Value
 
 A `LazyRaster` on the same grid as `x`, or a `LazyDataset` when given
@@ -52,6 +59,7 @@ slice; `bands` restricts which bands.
 
 ## See also
 
+[`focal_stat()`](https://belian-earth.github.io/garry/reference/focal_stat.md),
 [`focal_kernel()`](https://belian-earth.github.io/garry/reference/focal_kernel.md),
 [`bilateral_focal()`](https://belian-earth.github.io/garry/reference/bilateral_focal.md),
 [`shrink_footprint()`](https://belian-earth.github.io/garry/reference/shrink_footprint.md)

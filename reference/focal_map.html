@@ -63,7 +63,7 @@ plain arithmetic and the <code>g_*</code> vocabulary (<code><a href="g_ifelse.ht
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">focal_map</span><span class="op">(</span><span class="va">x</span>, <span class="va">fn</span>, <span class="va">radius</span>, bands <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">focal_map</span><span class="op">(</span><span class="va">x</span>, <span class="va">fn</span>, <span class="va">radius</span>, bands <span class="op">=</span> <span class="cn">NULL</span>, offsets <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -87,6 +87,14 @@ inferred from <code>fn</code>).</p></dd>
 <dd><p><code>LazyDataset</code> only: bands to apply to (default: all value
 bands).</p></dd>
 
+
+<dt id="arg-offsets">offsets<a class="anchor" aria-label="anchor" href="#arg-offsets"></a></dt>
+<dd><p>The shifts <code>fn</code> receives, when it needs fewer than the full
+square: a two-column matrix of whole numbers, one row
+(dy, dx) per shift, each within <code>radius</code>. <code>fn</code> receives
+them in row order. A column window 21 rows tall then builds
+21 shifts, not 441.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -106,7 +114,8 @@ the edge as 0.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
-    <div class="dont-index"><p><code><a href="focal_kernel.html">focal_kernel()</a></code>, <code><a href="bilateral_focal.html">bilateral_focal()</a></code>, <code><a href="shrink_footprint.html">shrink_footprint()</a></code></p></div>
+    <div class="dont-index"><p><code><a href="focal_stat.html">focal_stat()</a></code>, <code><a href="focal_kernel.html">focal_kernel()</a></code>, <code><a href="bilateral_focal.html">bilateral_focal()</a></code>,
+<code><a href="shrink_footprint.html">shrink_footprint()</a></code></p></div>
     </div>
 
     <div class="section level2">

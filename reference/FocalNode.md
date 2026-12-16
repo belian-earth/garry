@@ -16,7 +16,8 @@ FocalNode(
   role = character(0),
   fn = function() NULL,
   radius = integer(0),
-  weights = integer(0)
+  weights = integer(0),
+  offsets = integer(0)
 )
 ```
 
@@ -57,6 +58,11 @@ FocalNode(
   Optional linear kernel, flattened row-major over (dy, dx), length
   (2\*radius+1)^2. When present the op is the weighted sum and is
   differentiable wrt the weights.
+
+- offsets:
+
+  Optional integer matrix of (dy, dx) rows, the shifts `fn` receives in
+  row order. Empty means the full square. Not with `weights`.
 
 ## Value
 
