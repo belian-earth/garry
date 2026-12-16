@@ -1425,12 +1425,12 @@ S7::method(`[`, LazyDataset) <- function(x, i) {
   )
 }
 
-.ds_focal <- function(x, fn, radius, bands) {
+.ds_focal <- function(x, fn, radius, bands, offsets = NULL) {
   bands <- .ds_check_bands(x, bands)
   sel <- bands %||% .ds_value_bands(x)
   .ds_step(
     x,
-    .ds_map_layers(x, sel, function(lr) focal_map(lr, fn = fn, radius = radius)),
+    .ds_map_layers(x, sel, function(lr) focal_map(lr, fn = fn, radius = radius, offsets = offsets)),
     "focal",
     .glue("r={radius} {cli::symbol$bullet %||% '-'} {paste(sel, collapse = ' ')}")
   )

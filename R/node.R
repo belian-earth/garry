@@ -188,6 +188,8 @@ MapNode <- S7::new_class(
 #' @param weights Optional linear kernel, flattened row-major over
 #'   (dy, dx), length (2*radius+1)^2. When present the op is the
 #'   weighted sum and is differentiable wrt the weights.
+#' @param offsets Optional integer matrix of (dy, dx) rows, the shifts `fn`
+#'   receives in row order. Empty means the full square. Not with `weights`.
 #' @return A `FocalNode`.
 #' @export
 FocalNode <- S7::new_class(
@@ -196,7 +198,8 @@ FocalNode <- S7::new_class(
   properties = list(
     fn = S7::class_function,
     radius = S7::class_integer,
-    weights = S7::class_numeric
+    weights = S7::class_numeric,
+    offsets = S7::class_integer
   ),
   validator = function(self) {
     if (length(self@radius) != 1L || is.na(self@radius) || self@radius < 0L) {
@@ -205,6 +208,17 @@ FocalNode <- S7::new_class(
     k <- (2L * self@radius + 1L)^2
     if (length(self@weights) > 0L && length(self@weights) != k) {
       return(.glue("`weights` must have length {k} for radius {self@radius}"))
+    }
+    if (length(self@offsets) > 0L) {
+      if (length(self@weights) > 0L) {
+        return("`offsets` cannot be combined with `weights`")
+      }
+      if (!is.matrix(self@offsets) || ncol(self@offsets) != 2L) {
+        return("`offsets` must have two columns, dy and dx")
+      }
+      if (anyNA(self@offsets) || any(abs(self@offsets) > self@radius)) {
+        return(.glue("`offsets` must lie within radius {self@radius}"))
+      }
     }
     NULL
   }

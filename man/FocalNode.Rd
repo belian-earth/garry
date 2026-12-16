@@ -12,7 +12,8 @@ FocalNode(
   role = character(0),
   fn = function() NULL,
   radius = integer(0),
-  weights = integer(0)
+  weights = integer(0),
+  offsets = integer(0)
 )
 }
 \arguments{
@@ -33,6 +34,9 @@ Pure metadata: never read by the planner or executors; surfaced by
 \item{weights}{Optional linear kernel, flattened row-major over
 (dy, dx), length (2*radius+1)^2. When present the op is the
 weighted sum and is differentiable wrt the weights.}
+
+\item{offsets}{Optional integer matrix of (dy, dx) rows, the shifts \code{fn}
+receives in row order. Empty means the full square. Not with \code{weights}.}
 }
 \value{
 A \code{FocalNode}.

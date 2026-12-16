@@ -104,6 +104,17 @@ NULL
     S7::S7_inherits(node, PatchNode)
 }
 
+# The (dy, dx) rows of the shifts a focal node's fn receives: its own
+# offsets, or the full square, row-major over (dy, dx).
+.focal_offsets <- function(node) {
+  if (length(node@offsets) > 0L) {
+    return(node@offsets)
+  }
+  r <- node@radius
+  o <- expand.grid(dx = -r:r, dy = -r:r)
+  cbind(dy = o$dy, dx = o$dx)
+}
+
 # Evaluate one IR node given its parent chunk values. Focal members
 # consume `radius` cells of padding via shifted slices (halo contract in
 # plan.R), so array shapes track the remaining pad implicitly.
@@ -118,9 +129,9 @@ NULL
     sh <- if (.g_traced(x)) .g_shape(x) else dim(x)
     nr <- sh[[length(sh) - 1L]] - 2L * r
     nc <- sh[[length(sh)]] - 2L * r
-    offsets <- expand.grid(dx = -r:r, dy = -r:r) # row-major over (dy, dx)
+    offsets <- .focal_offsets(node)
     shifts <- lapply(seq_len(nrow(offsets)), function(i) {
-      g_shift_slice(x, offsets$dy[i], offsets$dx[i], nr, nc, r)
+      g_shift_slice(x, offsets[[i, 1L]], offsets[[i, 2L]], nr, nc, r)
     })
     if (length(node@weights) > 0L) {
       Reduce(`+`, Map(function(s2, w) s2 * w, shifts, as.list(node@weights)))
@@ -2128,7 +2139,7 @@ plan_lazy <- function(x) {
     function(id) {
       n <- graph_get(graph, id)
       if (S7::S7_inherits(n, FocalNode)) {
-        return((2 * n@radius + 1)^2)
+        return(if (length(n@offsets)) nrow(n@offsets) else (2 * n@radius + 1)^2)
       }
       if (S7::S7_inherits(n, PatchNode)) {
         return(n@flops_px)

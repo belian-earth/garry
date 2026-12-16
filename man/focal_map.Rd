@@ -4,7 +4,7 @@
 \alias{focal_map}
 \title{Focal (stencil) op.}
 \usage{
-focal_map(x, fn, radius, bands = NULL)
+focal_map(x, fn, radius, bands = NULL, offsets = NULL)
 }
 \arguments{
 \item{x}{LazyRaster, or a \code{LazyDataset}.}
@@ -16,6 +16,12 @@ inferred from \code{fn}).}
 
 \item{bands}{\code{LazyDataset} only: bands to apply to (default: all value
 bands).}
+
+\item{offsets}{The shifts \code{fn} receives, when it needs fewer than the full
+square: a two-column matrix of whole numbers, one row
+(dy, dx) per shift, each within \code{radius}. \code{fn} receives
+them in row order. A column window 21 rows tall then builds
+21 shifts, not 441.}
 }
 \value{
 A \code{LazyRaster} on the same grid as \code{x}, or a \code{LazyDataset}
@@ -47,5 +53,6 @@ sm <- focal_map(red, radius = 1L, fn = function(sh) Reduce(`+`, sh) / length(sh)
 collect(sm)[1:3, 1:3]
 }
 \seealso{
-\code{\link[=focal_kernel]{focal_kernel()}}, \code{\link[=bilateral_focal]{bilateral_focal()}}, \code{\link[=shrink_footprint]{shrink_footprint()}}
+\code{\link[=focal_stat]{focal_stat()}}, \code{\link[=focal_kernel]{focal_kernel()}}, \code{\link[=bilateral_focal]{bilateral_focal()}},
+\code{\link[=shrink_footprint]{shrink_footprint()}}
 }

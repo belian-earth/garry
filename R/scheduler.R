@@ -78,6 +78,8 @@ NULL
       base$fn <- .fn_identity(n@fn)
       base$radius <- n@radius
       base$weights <- n@weights
+      # only when set, so a full square keeps its signature
+      if (length(n@offsets)) base$offsets <- n@offsets
     }
     if (S7::S7_inherits(n, ReduceNode)) {
       base$op <- n@op

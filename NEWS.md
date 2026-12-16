@@ -119,6 +119,17 @@
 
 ## New features
 
+* `focal_stat()` gives the median, mean, sum, minimum, maximum or count of
+  valid cells in a moving window of `c(rows, cols)` pixels. The window may be
+  a rectangle, such as a running median down each column, and is cut off at
+  the raster edge when `nan_rm = TRUE`. A median takes at most 81 cells
+  (9 x 9): it is a sorting network that XLA compiles into one vectorised
+  pass up to that size.
+
+* `focal_map(offsets = )` names the shifts `fn` receives, as (dy, dx) rows,
+  for a window smaller than the full square. A column 21 rows tall builds 21
+  shifts instead of 441.
+
 * `g_lookup()` reads a table by code inside a kernel: `g_lookup(x, table, lo)`
   gives `table`'s value at each code of `x`, `lo` being the code of its first
   entry. Any function of an integer-coded band becomes one gather: a
