@@ -89,6 +89,7 @@ reference:
   - lazy_map
   - lazy_stack
   - focal_map
+  - focal_stat
   - focal_kernel
   - bilateral_focal
   - reduce_over

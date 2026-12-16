@@ -99,7 +99,8 @@ NULL
       dtype = n@grid@dtype,
       fn = .fn_identity(n@fn),
       radius = if (S7::S7_inherits(n, FocalNode)) n@radius else integer(0),
-      weights = if (S7::S7_inherits(n, FocalNode)) n@weights else numeric(0)
+      weights = if (S7::S7_inherits(n, FocalNode)) n@weights else numeric(0),
+      offsets = if (S7::S7_inherits(n, FocalNode)) n@offsets else integer(0)
     )
   }))
 }

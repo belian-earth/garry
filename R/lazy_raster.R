@@ -1003,9 +1003,15 @@ for (op_name in c(">", "<", ">=", "<=", "==", "!=")) {
 #'                 inferred from `fn`).
 #' @param bands    `LazyDataset` only: bands to apply to (default: all value
 #'                 bands).
+#' @param offsets  The shifts `fn` receives, when it needs fewer than the full
+#'                 square: a two-column matrix of whole numbers, one row
+#'                 (dy, dx) per shift, each within `radius`. `fn` receives
+#'                 them in row order. A column window 21 rows tall then builds
+#'                 21 shifts, not 441.
 #' @return A `LazyRaster` on the same grid as `x`, or a `LazyDataset`
 #'   when given one.
-#' @seealso [focal_kernel()], [bilateral_focal()], [shrink_footprint()]
+#' @seealso [focal_stat()], [focal_kernel()], [bilateral_focal()],
+#'   [shrink_footprint()]
 #' @examples
 #' f <- system.file("extdata", "garry-example.tif", package = "garry")
 #' red <- lazy_source(f, band = 1L)
@@ -1013,12 +1019,13 @@ for (op_name in c(">", "<", ">=", "<=", "==", "!=")) {
 #' sm <- focal_map(red, radius = 1L, fn = function(sh) Reduce(`+`, sh) / length(sh))
 #' collect(sm)[1:3, 1:3]
 #' @export
-focal_map <- function(x, fn, radius, bands = NULL) {
+focal_map <- function(x, fn, radius, bands = NULL, offsets = NULL) {
+  radius <- .check_radius(radius)
+  offsets <- .check_offsets(offsets, radius)
   if (S7::S7_inherits(x, LazyDataset)) {
-    return(.ds_focal(x, fn, radius, bands))
+    return(.ds_focal(x, fn, radius, bands, offsets))
   }
   .assert_class(x, LazyRaster, "LazyRaster")
-  radius <- .check_radius(radius)
   x <- .float_halo_input(x)
   id <- graph_add(
     x@graph,
@@ -1026,9 +1033,191 @@ focal_map <- function(x, fn, radius, bands = NULL) {
     parents = x@node_id,
     grid = x@grid,
     fn = fn,
-    radius = radius
+    radius = radius,
+    offsets = offsets
   )
   LazyRaster(graph = x@graph, node_id = id, grid = x@grid)
+}
+
+# focal_map()'s `offsets` as an integer matrix of (dy, dx) rows, or
+# integer(0) for the full square.
+.check_offsets <- function(offsets, radius, call = rlang::caller_env()) {
+  if (is.null(offsets)) {
+    return(integer(0))
+  }
+  ok <- is.matrix(offsets) && is.numeric(offsets) &&
+    ncol(offsets) == 2L && nrow(offsets) > 0L &&
+    all(is.finite(offsets)) && all(offsets == round(offsets))
+  if (!ok) {
+    cli::cli_abort(
+      "{.arg offsets} must be a matrix of whole numbers with two columns, dy and dx.",
+      call = call
+    )
+  }
+  if (any(abs(offsets) > radius)) {
+    cli::cli_abort(
+      "{.arg offsets} must lie within {.arg radius} ({radius}) of the centre.",
+      call = call
+    )
+  }
+  matrix(as.integer(offsets), ncol = 2L)
+}
+
+# The most cells a focal median takes, a 9 x 9 window. XLA's CPU backend
+# fuses the sorting network into one vectorised pass up to about here: a
+# median of 81 cells took 10 ns/px, and of 91 cells 396 ns/px with 4.7 GB
+# of compiler and working memory for a one-megapixel chunk.
+.focal_median_max <- 81L
+
+#' Moving-window statistic.
+#'
+#' The median, mean, sum, minimum, maximum or count of valid cells in a
+#' rectangular window centred on each pixel.
+#'
+#' Cells beyond the raster edge are NaN (nodata), as in [focal_map()], so
+#' with `nan_rm = TRUE` the window is cut off at the edge, and with
+#' `nan_rm = FALSE` every window that crosses the edge gives NaN.
+#'
+#' With `nan_rm = TRUE`, a window with no valid cell gives what
+#' [reduce_over()] gives: 0 for the sum and NaN for the median, mean,
+#' minimum and maximum. The count is of valid cells whatever `nan_rm` is.
+#'
+#' A median sorts every window, and takes at most 81 cells (9 x 9, or a
+#' column of 81).
+#'
+#' @param x A `LazyRaster`, or a `LazyDataset`, whose value bands are each
+#'   filtered slice by slice.
+#' @param stat The statistic.
+#' @param window Window size in pixels, `c(rows, cols)`, or one number for a
+#'   square. Each must be odd.
+#' @param nan_rm Skip NaN (nodata)?
+#' @param bands `LazyDataset` only: bands to apply to (default: all value
+#'   bands).
+#' @return A `LazyRaster` on the same grid as `x` (a float for an integer `x`,
+#'   as in [focal_map()]), or a `LazyDataset` when given one.
+#' @seealso [focal_map()] for any other window function.
+#' @examples
+#' f <- system.file("extdata", "garry-example.tif", package = "garry")
+#' red <- lazy_source(f, band = 1L)
+#' collect(focal_stat(red, "median", window = 3L))[1:3, 1:3]
+#' # a running median down each column, 5 rows tall
+#' collect(focal_stat(red, "median", window = c(5L, 1L)))[1:3, 1:3]
+#' @export
+focal_stat <- function(
+  x,
+  stat = c("median", "mean", "sum", "min", "max", "count"),
+  window = 3L,
+  nan_rm = TRUE,
+  bands = NULL
+) {
+  stat <- rlang::arg_match(stat)
+  if (
+    !is.numeric(window) || !length(window) %in% 1:2 || !all(is.finite(window)) ||
+      any(window < 1) || any(window %% 2 != 1)
+  ) {
+    cli::cli_abort(
+      "{.arg window} must be one or two odd whole numbers, {.code c(rows, cols)}, not {.val {window}}."
+    )
+  }
+  if (!rlang::is_bool(nan_rm)) {
+    cli::cli_abort("{.arg nan_rm} must be {.code TRUE} or {.code FALSE}.")
+  }
+  window <- rep_len(as.integer(window), 2L)
+  n <- prod(window)
+  if (stat == "median" && n > .focal_median_max) {
+    cli::cli_abort(c(
+      "A focal median takes at most {(.focal_median_max)} cells, not {n}.",
+      "i" = "{.arg window} is {window[[1L]]} x {window[[2L]]}."
+    ))
+  }
+  if (S7::S7_inherits(x, LazyDataset)) {
+    bands <- .ds_check_bands(x, bands)
+    sel <- bands %||% .ds_value_bands(x)
+    return(.ds_step(
+      x,
+      .ds_map_layers(x, sel, function(lr) .focal_rect(lr, stat, window, nan_rm)),
+      "focal",
+      .glue(
+        "{stat} {window[[1L]]}x{window[[2L]]} ",
+        "{cli::symbol$bullet %||% '-'} {paste(sel, collapse = ' ')}"
+      )
+    ))
+  }
+  .assert_class(x, LazyRaster, "LazyRaster")
+  .focal_rect(x, stat, window, nan_rm)
+}
+
+# focal_stat() over one raster. All but the median separate: a rectangle is
+# a pass down the columns, then one along the rows of its result. In one
+# pass a 31 x 31 minimum took 12 s to compile and 4 GB a megapixel, where
+# XLA splits the fusion of its 961 shifts.
+.focal_rect <- function(x, stat, window, nan_rm) {
+  if (stat == "median" || any(window == 1L)) {
+    return(.focal_pass(x, stat, window, nan_rm))
+  }
+  if (stat == "mean") {
+    total <- .focal_rect(x, "sum", window, nan_rm)
+    cells <- .focal_rect(x, "count", window, nan_rm)
+    return(lazy_map(total, cells, fn = function(s, n) s / n))
+  }
+  cols <- .focal_pass(x, stat, c(window[[1L]], 1L), nan_rm)
+  if (stat == "count") {
+    # columns past the raster edge are NaN, and hold no cells
+    return(.focal_pass(cols, "sum", c(1L, window[[2L]]), TRUE))
+  }
+  .focal_pass(cols, stat, c(1L, window[[2L]]), nan_rm)
+}
+
+.focal_pass <- function(x, stat, window, nan_rm) {
+  h <- window %/% 2L
+  offsets <- cbind(
+    rep(-h[[1L]]:h[[1L]], each = window[[2L]]),
+    rep(-h[[2L]]:h[[2L]], times = window[[1L]])
+  )
+  focal_map(x, fn = .focal_stat_fn(stat, nan_rm), radius = max(h), offsets = offsets)
+}
+
+# The kernel of one pass: the list of shifts to one array. All but the median
+# fold the shifts one by one: a reduce over them stacked took ten times as
+# long. The barrier keeps the window a fusion of its own. With a few maps of
+# the stage fused onto its end, XLA splits a sorting network: a 7 x 7 median
+# took 110 ns/px and 1.3 GB, against 6 ns/px and 0.1 GB behind the barrier.
+.focal_stat_fn <- function(stat, nan_rm) {
+  force(stat)
+  force(nan_rm)
+  function(sh) {
+    .g_barrier(if (stat == "median") .focal_median(sh, nan_rm) else .focal_fold(sh, stat, nan_rm))
+  }
+}
+
+.focal_fold <- function(sh, stat, nan_rm) {
+  cnt <- Reduce(`+`, lapply(sh, function(s) g_ifelse(g_is_nodata(s), 0, 1)))
+  if (stat == "count") {
+    return(cnt)
+  }
+  fill <- switch(stat, min = Inf, max = -Inf, 0)
+  op <- switch(
+    stat,
+    min = function(a, b) g_ifelse(b < a, b, a),
+    max = function(a, b) g_ifelse(b > a, b, a),
+    `+`
+  )
+  out <- Reduce(op, lapply(sh, function(s) g_ifelse(g_is_nodata(s), fill, s)))
+  if (stat == "mean") {
+    out <- out / cnt
+  }
+  if (!nan_rm) {
+    return(g_ifelse(cnt == length(sh), out, NaN))
+  }
+  if (stat %in% c("min", "max")) g_ifelse(cnt > 0, out, NaN) else out
+}
+
+.focal_median <- function(sh, nan_rm) {
+  x <- g_stack(sh)
+  if (!.g_traced(x) || length(sh) == 1L) {
+    return(g_median(x, 1L, nan_rm = nan_rm))
+  }
+  .g_median_net(x, 1L, nan_rm)
 }
 
 #' Shrink the valid-data footprint by a pixel margin.
