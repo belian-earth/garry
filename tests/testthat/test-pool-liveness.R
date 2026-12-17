@@ -450,20 +450,20 @@ local({
     f <- fixture_gradient_f32()
     ask <- function(prof) {
       mirai::mirai(
-        list(getOption("garry.read_retry"), getOption("garry.warp_exact")),
+        list(getOption("garry.read_retry"), getOption("garry.warp_tolerance")),
         .compute = prof
       )[]
     }
-    withr::local_options(garry.read_retry = 7L, garry.warp_exact = TRUE)
+    withr::local_options(garry.read_retry = 7L, garry.warp_tolerance = 0)
     invisible(collect(lazy_source(f) * 2, distributed = TRUE)) # scheduler
-    expect_identical(ask(garry:::.comp_profiles()[[1L]]), list(7L, TRUE))
-    expect_identical(ask("garry_read"), list(7L, TRUE))
-    withr::local_options(garry.read_retry = 8L, garry.warp_exact = FALSE)
+    expect_identical(ask(garry:::.comp_profiles()[[1L]]), list(7L, 0))
+    expect_identical(ask("garry_read"), list(7L, 0))
+    withr::local_options(garry.read_retry = 8L, garry.warp_tolerance = 0.125)
     invisible(collect(lazy_source(f), distributed = TRUE)) # read only
-    expect_identical(ask("garry_read"), list(8L, FALSE))
+    expect_identical(ask("garry_read"), list(8L, 0.125))
     withr::local_options(garry.read_retry = 9L)
     garry:::.gd_daemon_prep("garry_read") # the gdal-direct routes
-    expect_identical(ask("garry_read"), list(9L, FALSE))
+    expect_identical(ask("garry_read"), list(9L, 0.125))
   })
 
   test_that("a broadcast task that fails stops the run, naming its cause", {

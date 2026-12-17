@@ -137,7 +137,7 @@ test_that("a tile in another projection is warped alone, as the 10 m read warps 
   expect_true(parts[[2L]]$warp)
   # picks independent of the window: the coarsened read equals the
   # two-stage path (10 m codes written, then decoded and averaged)
-  withr::local_options(garry.warp_exact = TRUE)
+  withr::local_options(garry.warp_tolerance = 0)
   got <- collect(stack_bands(coarsen(codes, 3L)), distributed = FALSE)
   f <- withr::local_tempfile(fileext = ".tif")
   write_tif(

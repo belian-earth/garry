@@ -50,7 +50,7 @@ test_that("a garry option with no such name fails, it does not mean the default"
 })
 
 test_that("every option the package reads is registered", {
-  expect_false(garry_opt("warp_exact")) # exactness is opted into
+  expect_identical(garry_opt("warp_tolerance"), 0.125) # GDAL's default
   # garry_opt() fails on an unknown name only when a run reaches that line
   code <- unlist(lapply(.r_sources(), readLines, warn = FALSE))
   code <- sub("^\\s*#.*$", "", code) # roxygen and comments
@@ -72,4 +72,22 @@ test_that("garry_options reports session overrides", {
 test_that("a fractional strip count is an error, not auto", {
   withr::local_options(garry.gd_strips = 0.5)
   expect_error(garry:::.garry_opt_check(), class = "garry_option_error")
+})
+
+test_that("GARRY_WARP_TOLERANCE sets the warp tolerance, under the R option", {
+  withr::local_options(garry.warp_tolerance = NULL)
+  withr::local_envvar(GARRY_WARP_TOLERANCE = NA)
+  expect_identical(garry_opt("warp_tolerance"), 0.125)
+  withr::local_envvar(GARRY_WARP_TOLERANCE = "0.001")
+  expect_identical(garry_opt("warp_tolerance"), 0.001)
+  expect_identical(garry:::.daemon_policy()$garry.warp_tolerance, 0.001)
+  reg <- garry_options()
+  expect_true(reg$set[reg$option == "warp_tolerance"])
+  withr::with_options(
+    list(garry.warp_tolerance = 0),
+    expect_identical(garry_opt("warp_tolerance"), 0)
+  )
+  withr::local_envvar(GARRY_WARP_TOLERANCE = "tight")
+  err <- expect_error(garry:::.garry_opt_check(), class = "garry_option_error")
+  expect_match(conditionMessage(err), "tight", fixed = TRUE)
 })

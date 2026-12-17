@@ -94,21 +94,23 @@
     desc = "print task-completion progress during distributed drains",
     check = .opt_flag()
   ),
-  # Warp with GDAL's exact transformer. GDAL's default interpolates the
-  # transform along each row to within 0.125 source pixels. A warped VRT of
-  # one source reads by fixed blocks, so its cells never depend on chunks
-  # either way. A window warp (several sources together, a Zarr array, a
-  # source of a mosaic read source by source) takes the window's rows, so
-  # there a cell near a pixel boundary can take the neighbouring pixel in
-  # another window layout unless this is on. A STAC band's warps (the GTI
-  # driver, the composite routes) always take GDAL's default. Off by
-  # default: it costs about 5x on a warped VRT and 3-15x on a one-band
-  # window warp across projections.
-  warp_exact = list(
-    default = FALSE,
+  # The warper's error tolerance in source pixels (gdalwarp -et), GDAL's
+  # default. It interpolates the transform along each row to within this. A
+  # warped VRT of one source reads by fixed blocks, so its cells never depend
+  # on chunks. A window warp (several sources together, a Zarr array, a source
+  # of a mosaic read source by source) takes the window's rows, so there a
+  # cell near a pixel boundary can take the neighbouring pixel in another
+  # window layout. Nearest, 10 m tiles across a UTM zone edge, 64 bands
+  # (2026-12-17): 0.49% of cells at 0.125, 0.013% at 0.001 for about the same
+  # time, none at 0 (the exact transformer) for four to five times the time.
+  # A STAC band's warps (the GTI driver, the composite routes) always take
+  # GDAL's default.
+  warp_tolerance = list(
+    default = 0.125,
     tier = "tuning",
-    desc = "exact transformer for warps of plain files and windows (slower)",
-    check = .opt_flag()
+    desc = "warp error tolerance in source pixels, GDAL's default; 0 is exact (slow)",
+    check = .opt_num(min = 0),
+    env = "GARRY_WARP_TOLERANCE"
   ),
   # Default open-handle cache depth on READ daemons (garry_daemons()'s
   # read_handles argument when not given explicitly). Depth 1 suits
@@ -386,7 +388,9 @@
 #' Read a garry policy option.
 #'
 #' Looks up `getOption("garry.<name>")`, falling back to the package
-#' default. Unknown option names error.
+#' default. Unknown option names error. `warp_tolerance` can also be set
+#' by the `GARRY_WARP_TOLERANCE` environment variable, which the R option
+#' overrides.
 #'
 #' @param name Option name without the `garry.` prefix.
 #' @return The option value.
@@ -396,7 +400,20 @@ garry_opt <- function(name) {
   if (!name %in% names(.garry_defaults)) {
     cli::cli_abort("unknown garry option: {.val {name}}")
   }
-  getOption(paste0("garry.", name), .garry_defaults[[name]])
+  getOption(paste0("garry.", name)) %||% .opt_env(name) %||% .garry_defaults[[name]]
+}
+
+# The value of an option's environment variable (its `env` field, numeric
+# options only), NULL where it has none or it is unset or empty. Text that is
+# no number comes back as it is, for .garry_opt_check() to name.
+.opt_env <- function(name) {
+  env <- .garry_options_table[[name]]$env
+  v <- if (length(env)) Sys.getenv(env) else ""
+  if (!nzchar(v)) {
+    return(NULL)
+  }
+  num <- suppressWarnings(as.numeric(v))
+  if (is.na(num)) v else num
 }
 
 
@@ -428,7 +445,7 @@ garry_options <- function() {
     set = vapply(
       nm,
       function(n) {
-        !is.null(getOption(paste0("garry.", n)))
+        !is.null(getOption(paste0("garry.", n)) %||% .opt_env(n))
       },
       logical(1)
     ),

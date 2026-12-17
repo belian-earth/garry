@@ -29,8 +29,11 @@ Alignment stays explicit: binary ops never auto-resample.
 }
 \details{
 A warp takes GDAL's default tolerance, 0.125 source pixels, so a cell
-can sit that far from where the exact transform puts it. Set
-\code{garry.warp_exact = TRUE} for exact warps, at about five times the cost.
+can sit that far from where the exact transform puts it. The
+\code{garry.warp_tolerance} option, or the \code{GARRY_WARP_TOLERANCE} environment
+variable, sets it for a session: a smaller tolerance puts cells closer to
+the exact transform and takes longer, and 0 is the exact transform, at
+several times the cost. Bands of a STAC catalogue keep GDAL's default.
 
 Paste fast path: when \code{x} is already exactly on the target grid
 (same CRS, transform, extent and dims; \code{grid_equal()}), \code{align_to()}

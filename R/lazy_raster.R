@@ -1741,8 +1741,11 @@ focal_kernel <- function(x, weights) {
 #' Alignment stays explicit: binary ops never auto-resample.
 #'
 #' A warp takes GDAL's default tolerance, 0.125 source pixels, so a cell
-#' can sit that far from where the exact transform puts it. Set
-#' `garry.warp_exact = TRUE` for exact warps, at about five times the cost.
+#' can sit that far from where the exact transform puts it. The
+#' `garry.warp_tolerance` option, or the `GARRY_WARP_TOLERANCE` environment
+#' variable, sets it for a session: a smaller tolerance puts cells closer to
+#' the exact transform and takes longer, and 0 is the exact transform, at
+#' several times the cost. Bands of a STAC catalogue keep GDAL's default.
 #'
 #' Paste fast path: when `x` is already exactly on the target grid
 #' (same CRS, transform, extent and dims; `grid_equal()`), `align_to()`
@@ -1826,9 +1829,9 @@ align_to <- function(x, to, resampling = "near") {
 #' pixels, a nearest warp of any other source alone, later sources
 #' winning where they hold data), decoded, and averaged in one pass, so
 #' the finer grid is never written. Cells warped from a reprojected
-#' source match the finer read's under `garry.warp_exact = TRUE`; with
-#' GDAL's approximate transformer (the default) a cell near a pixel
-#' boundary can take the neighbouring pixel.
+#' source match the finer read's to the warper's tolerance (the
+#' `garry.warp_tolerance` option, 0.125 source pixels): a cell that near
+#' a pixel boundary can take the neighbouring pixel.
 #'
 #' Version 1 coarsens reads only: `x` must come straight from
 #' [lazy_dataset()] or [lazy_source()] (decoded or not) by

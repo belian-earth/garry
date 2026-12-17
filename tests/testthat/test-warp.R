@@ -1,6 +1,6 @@
 # Phase 4b gate: warp = lazy VRT, GDAL owns cross-CRS pixel math (D5).
 # gdalwarp through .geo_oracle() is the reference: both sides are GDAL with the
-# exact transformer (garry.warp_exact), so this gates garry's wiring of grid,
+# exact transformer (garry.warp_tolerance = 0), so this gates garry's wiring of grid,
 # resampling and nodata. Target grids use dims that do NOT align target pixel centres with
 # source cell edges. Tie-breaking at an exact cell boundary is not contractual,
 # so nearest allows the odd pixel, but no more: losing the exact transformer
@@ -17,7 +17,7 @@
 }
 
 test_that("align + collect matches gdalwarp (bilinear)", {
-  withr::local_options(garry.warp_exact = TRUE)
+  withr::local_options(garry.warp_tolerance = 0)
   f <- fixture_gradient_f32()
   target <- .warp_target()
   a <- lazy_source(f)
@@ -31,7 +31,7 @@ test_that("align + collect matches gdalwarp (bilinear)", {
 })
 
 test_that("align + collect matches gdalwarp (nearest, tie-tolerant)", {
-  withr::local_options(garry.warp_exact = TRUE)
+  withr::local_options(garry.warp_tolerance = 0)
   f <- fixture_gradient_f32()
   target <- .warp_target()
   a <- lazy_source(f)
@@ -62,7 +62,7 @@ test_that("warp is chunk-invariant (VRT window reads == whole warp)", {
 })
 
 test_that("warp propagates integer nodata correctly", {
-  withr::local_options(garry.warp_exact = TRUE)
+  withr::local_options(garry.warp_tolerance = 0)
   f <- fixture_i16_nodata()
   g <- gdal_grid_spec(f)$grid
   b <- gdalraster::transform_bounds(g@extent, g@crs, "EPSG:4326")
@@ -371,7 +371,7 @@ test_that("a file on a warped file's grid takes its VRT with the source renamed"
 
   # an exact warp is a VRT of its own
   expect_true(any(grepl("MaxError", readLines(first), fixed = TRUE)))
-  withr::local_options(garry.warp_exact = TRUE)
+  withr::local_options(garry.warp_tolerance = 0)
   expect_false(any(grepl("MaxError", readLines(warp(a, alike)), fixed = TRUE)))
   expect_length(ls(memo), 2L)
 })
@@ -484,7 +484,7 @@ test_that("a warp's cells do not depend on its chunks at GDAL's tolerance", {
   expect_identical(gdalraster::get_config_option("GDAL_VRT_WARP_USE_DATASET_RASTERIO"), "")
 
   # exact warps stay close to the default's cells
-  withr::local_options(garry.warp_exact = TRUE)
+  withr::local_options(garry.warp_tolerance = 0)
   expect_lt(max(abs(c(collect(warped, distributed = FALSE)) - c(whole)), na.rm = TRUE), 200)
 })
 
