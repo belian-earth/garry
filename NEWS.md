@@ -119,8 +119,9 @@
 * A nearest-neighbour mosaic of tiles in several projections takes each cell's
   pixel as GDAL's exact transformer does, whatever `garry.warp_exact` says, so
   by default some cells near a pixel edge take the neighbouring pixel, and no
-  cell depends on the window it was read in. Under `warp_exact = TRUE` nothing
-  moves. Those reads no longer go through the warper: garry transforms a
+  cell depends on the window it was read in. Under `warp_exact = TRUE` cells
+  stay put, except that a value a rounding step from the nodata code, which GDAL
+  masks, is kept. Those reads no longer go through the warper: garry transforms a
   lattice of cells, interpolates, and transforms again only the cells an
   interpolation could misplace (about 0.02 %). The warper transformed every
   cell for every band, as each band of a band-interleaved file is a read of its
