@@ -1776,7 +1776,7 @@ gdal_grid_spec <- function(path, band = 1L, open_options = character(0)) {
       if (is.null(box)) {
         return(NULL)
       }
-      p <- list(warp = TRUE, box = box, lookup = .lookup_spec(ds, target_grid, band, nodata, box))
+      p <- list(warp = TRUE, box = box, lookup = .lookup_spec(ds, target_grid, band, nodata))
     } else {
       p$box <- c(-p$x_off, -p$y_off, p$nx - p$x_off, p$ny - p$y_off)
     }
@@ -1806,27 +1806,103 @@ gdal_grid_spec <- function(path, band = 1L, open_options = character(0)) {
 
 # What a nearest read of a source in another projection needs to look its
 # pixels up (gdal_lookup_window()), or NULL where the warper must serve it:
-# a source a plain read does not return as the warper sees it, one on
-# another datum (where PROJ picks among several operations by area), or a
-# target much coarser than the source, which the warper may take from an
-# overview. `box` is the source's footprint in target pixels.
-.lookup_spec <- function(ds, target_grid, band, nodata, box) {
+# - a source a plain read does not return as the warper sees it, or whose
+#   cells are complex;
+# - another datum, where PROJ picks among several operations by area;
+# - a projection outside .lookup_projections, or a source that reaches the
+#   180 degree meridian or a pole, where a coordinate can jump between two
+#   cells and GDAL re-wraps longitudes its own way;
+# - a target coarser than the source: past a tenth when the source has
+#   overviews, which the warper may read, and past twice otherwise.
+.lookup_spec <- function(ds, target_grid, band, nodata) {
   gt <- .plain_read_transform(ds, band)
   tt <- target_grid@transform
   if (is.null(gt) || tt[[3L]] != 0 || tt[[5L]] != 0 || !.plain_read_nodata(ds, band, nodata)) {
     return(NULL)
   }
+  if (any(vapply(band, function(b) startsWith(ds$getDataTypeName(b), "C"), logical(1)))) {
+    return(NULL)
+  }
   crs <- ds$getProjectionRef()
-  if (!nzchar(crs) || !.crs_same_datum(crs, target_grid@crs)) {
+  if (
+    !nzchar(crs) || !.crs_same_datum(crs, target_grid@crs) ||
+      !.lookup_projection(crs) || !.lookup_projection(target_grid@crs)
+  ) {
     return(NULL)
   }
-  nx <- ds$getRasterXSize()
-  ny <- ds$getRasterYSize()
-  cells <- (box[[3L]] - box[[1L]]) * (box[[4L]] - box[[2L]])
-  if (as.numeric(nx) * ny > 2 * cells) {
+  src <- list(gt = gt, nx = ds$getRasterXSize(), ny = ds$getRasterYSize(), crs = crs)
+  coarser <- .lookup_coarser(src, target_grid)
+  if (
+    .lookup_wraps(src) || is.na(coarser) || coarser > 2 ||
+      (coarser > 1.1 && ds$getOverviewCount(band[[1L]]) > 0L)
+  ) {
     return(NULL)
   }
-  list(gt = gt, nx = nx, ny = ny, crs = crs)
+  src
+}
+
+# Projections that are smooth away from the 180 degree meridian and the
+# poles, as GDAL names them. An interrupted one (Goode's homolosine) jumps
+# at its lobes, and Krovak's bends the lattice's error estimate does not
+# bound.
+.lookup_projections <- c(
+  "Transverse_Mercator", "Mercator_1SP", "Mercator_2SP",
+  "Lambert_Azimuthal_Equal_Area", "Lambert_Conformal_Conic_1SP",
+  "Lambert_Conformal_Conic_2SP", "Albers_Conic_Equal_Area",
+  "Polar_Stereographic", "Cylindrical_Equal_Area"
+)
+
+.lookup_projection <- function(crs) {
+  wkt <- gdalraster::srs_to_wkt(crs)
+  if (startsWith(wkt, "GEOGCS[")) {
+    return(TRUE)
+  }
+  nm <- regmatches(wkt, regexec('PROJECTION\\["([^"]*)"', wkt))[[1L]]
+  length(nm) == 2L && nm[[2L]] %in% .lookup_projections
+}
+
+# Does a source touch or cross the 180 degree meridian, or hold a pole? Its
+# outline's longitudes then reach 180, or jump by more than half a turn. An
+# outline with a point off the globe counts as one that does.
+.lookup_wraps <- function(src) {
+  t <- seq(0, 1, length.out = 65L)
+  col <- c(t, rep(1, 65L), rev(t), rep(0, 65L)) * src$nx
+  row <- c(rep(0, 65L), t, rep(1, 65L), rev(t)) * src$ny
+  gt <- src$gt
+  lon <- .transform_cells(
+    cbind(gt[[1L]] + col * gt[[2L]], gt[[4L]] + row * gt[[6L]]),
+    src$crs,
+    "EPSG:4326"
+  )[, 1L]
+  !all(is.finite(lon)) || max(abs(lon)) > 179.99 || max(abs(diff(lon))) > 180
+}
+
+# The most source pixels one target cell spans, along either of its sides,
+# at the source's centre; NA where that has no image on the target.
+.lookup_coarser <- function(src, grid) {
+  gt <- src$gt
+  tt <- grid@transform
+  mid <- .transform_cells(
+    cbind(gt[[1L]] + gt[[2L]] * src$nx / 2, gt[[4L]] + gt[[6L]] * src$ny / 2),
+    src$crs,
+    grid@crs
+  )
+  if (!all(is.finite(mid))) {
+    return(NA_real_)
+  }
+  at <- .transform_cells(
+    cbind(
+      mid[[1L]] + c(-0.5, 0.5, 0, 0) * tt[[2L]],
+      mid[[2L]] + c(0, 0, -0.5, 0.5) * tt[[6L]]
+    ),
+    grid@crs,
+    src$crs
+  )
+  d <- cbind(
+    c(at[2L, 1L] - at[1L, 1L], at[4L, 1L] - at[3L, 1L]) / gt[[2L]],
+    c(at[2L, 2L] - at[1L, 2L], at[4L, 2L] - at[3L, 2L]) / gt[[6L]]
+  )
+  max(sqrt(rowSums(d^2)))
 }
 
 # Shared tail of a window read: nodata sentinel -> NaN, band affine, and
@@ -4182,8 +4258,10 @@ gdal_read_window_multi <- function(
 # is `off`) are mapped to the source's pixels, the source window they fall
 # in is read plainly, and each cell takes its pixel.
 #
-# The pixels are those of GDAL's exact transformer, so a cell does not
-# depend on the window asking for it, at a fraction of the cost: the exact
+# The pixels are those of GDAL's exact transformer at the source's full
+# resolution, so a cell does not depend on the window asking for it, at a
+# fraction of the cost (a cell centre on a pixel edge to within rounding can
+# fall either way, as GDAL's does): the exact
 # transform runs on a lattice and for the few cells an interpolation could
 # place wrongly (garry_nn_map()). It matters most where every band is a
 # read of its own (a band-interleaved file), as each then repeats the

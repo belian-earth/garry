@@ -126,8 +126,9 @@
   cell for every band, as each band of a band-interleaved file is a read of its
   own. A 64-band 30 m cube across a UTM zone edge (synthetic tiles, 3600 x 3000
   cells at 10 m) took 5.8 s against 34.8 with exact warps and 12.0 with
-  approximate ones. Sources on another datum or with a mask band, and targets
-  much coarser than the source, are still warped.
+  approximate ones. Sources on another datum, with a mask band, at the
+  180 degree meridian or a pole, or in an uncommon projection, and targets
+  coarser than the source, are still warped.
 
 ## New features
 

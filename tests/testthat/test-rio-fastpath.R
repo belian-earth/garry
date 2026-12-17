@@ -556,8 +556,7 @@ test_that("tiles in two projections read source by source as the warper reads th
 
 # The window of `g` a lookup of `f` gives, as a (2, y, x) cube.
 .looked_up <- function(f, g, win, nodata = -1) {
-  box <- gdal_footprint_px(f, g)
-  src <- .lookup_spec(.gdal_probe(f), g, 1:2, nodata, box)
+  src <- .lookup_spec(.gdal_probe(f), g, 1:2, nodata)
   buf <- .Call("garry_paste_f32", NULL, raw(0), as.numeric(c(2, win[3:4], 0, 0, 0, 0)), PACKAGE = "garry")
   gdal_lookup_window(buf, c(2, win[3:4]), f, 1:2, src, g, win[1:2], c(0, 0, win[3:4]), nodata)
   buf
@@ -623,7 +622,7 @@ test_that("a wide shallow share reads its source in pieces", {
   # a share off the source reads nothing
   seen <- NULL
   far <- grid_spec("EPSG:32722", extent = c(5e5, 7e6, 501000, 7001000), res = 10, dtype = "f32")
-  src <- .lookup_spec(.gdal_probe(f), g, 1:2, -1, gdal_footprint_px(f, g))
+  src <- .lookup_spec(.gdal_probe(f), g, 1:2, -1)
   buf <- .Call("garry_paste_f32", NULL, raw(0), as.numeric(c(2, 50, 50, 0, 0, 0, 0)), PACKAGE = "garry")
   gdal_lookup_window(buf, c(2, 50, 50), f, 1:2, src, far, c(0, 0), c(0, 0, 50, 50), -1)
   expect_null(seen)
@@ -644,14 +643,117 @@ test_that("only a source a plain read serves on one datum is looked up", {
   spec <- function(crs, res, nodata = -1) {
     p <- gdalraster::transform_xy(cbind(816000, 7871000), "EPSG:32721", crs)
     g <- grid_spec(crs, extent = c(p[[1L]], p[[2L]] - 100 * res, p[[1L]] + 100 * res, p[[2L]]), res = res)
-    .lookup_spec(.gdal_probe(f), g, 1:2, nodata, gdal_footprint_px(f, g))
+    .lookup_spec(.gdal_probe(f), g, 1:2, nodata)
   }
   expect_false(is.null(spec("EPSG:32722", 10)))
   expect_null(spec("EPSG:32722", 30)) # coarser than the source
   expect_null(spec("EPSG:32722", 10, nodata = -2)) # the file masks its own
   expect_null(spec("EPSG:29192", 10)) # SAD69
+  # complex cells have no plain read
+  cx <- withr::local_tempfile(fileext = ".tif")
+  gdalraster::translate(f, cx, cl_arg = c("-ot", "CInt16"), quiet = TRUE)
+  expect_null(.lookup_spec(.gdal_probe(cx), grid_spec(
+    "EPSG:32722", extent = c(184000, 7870000, 185000, 7871000), res = 10
+  ), 1L, -1))
+  expect_true(.lookup_projection("EPSG:3035"))
+  expect_false(.lookup_projection("EPSG:5514")) # Krovak
+  expect_false(.lookup_projection("+proj=igh +datum=WGS84"))
   expect_true(.crs_same_datum("EPSG:32722", "EPSG:4326"))
   expect_false(.crs_same_datum("EPSG:32632", "EPSG:3035")) # ETRS89
+})
+
+test_that("a source with overviews is looked up only at about its own resolution", {
+  f <- .lookup_file("EPSG:32631", c(500000, 10, 0, 8440000, 0, -10))
+  looked <- function(res) {
+    p <- gdalraster::transform_xy(cbind(501500, 8438700), "EPSG:32631", "EPSG:3413")
+    g <- grid_spec("EPSG:3413", extent = c(p[[1L]], p[[2L]] - 50 * res, p[[1L]] + 50 * res, p[[2L]]), res = res)
+    !is.null(.lookup_spec(.gdal_probe(f), g, 1:2, -1))
+  }
+  # the tile lies at 45 degrees on the target: its size there says nothing
+  # of its resolution
+  expect_identical(vapply(c(10, 14.5, 25), looked, NA), c(TRUE, TRUE, FALSE))
+  ds <- new(gdalraster::GDALRaster, f, read_only = FALSE)
+  ds$buildOverviews("NEAREST", 2L, 0L)
+  ds$close()
+  .gdal_handle_cap(.gdal_handle_cap(0L))
+  expect_identical(vapply(c(10, 14.5, 25), looked, NA), c(TRUE, FALSE, FALSE))
+})
+
+test_that("tiles at the 180 degree meridian keep the warper and lose no cell", {
+  spec <- function(f, g) .lookup_spec(.gdal_probe(f), g, 1:2, -1)
+  d <- 0.01
+  read <- function(paths, g) {
+    readBin(
+      gdal_read_window_multi(
+        paths, 1L, 0L, 0L, g@dims[["x"]], g@dims[["y"]],
+        decim = .mosaic_read_spec(paths, g, 1L, -1), nodata = -1, out = "raw_f32"
+      ),
+      "numeric", prod(g@dims), 4L
+    )
+  }
+  warped <- function(paths, g) {
+    readBin(
+      gdal_warp_window(
+        paths, 1L, g, 0L, 0L, g@dims[["x"]], g@dims[["y"]],
+        nodata = -1, out = "raw_f32", exact = TRUE, overviews = FALSE
+      ),
+      "numeric", prod(g@dims), 4L
+    )
+  }
+  withr::local_options(garry.warp_exact = TRUE)
+  # one tile a side, onto the UTM zone they share an edge of
+  sides <- c(.lookup_file("EPSG:4326", c(177, d, 0, -16, 0, -d)), .lookup_file("EPSG:4326", c(-180, d, 0, -16, 0, -d)))
+  mid <- gdalraster::transform_xy(cbind(180, -17), "EPSG:4326", "EPSG:32760")
+  x0 <- round(mid[[1L]], -3)
+  y0 <- round(mid[[2L]], -3)
+  utm <- grid_spec("EPSG:32760", extent = c(x0 - 1e5, y0 - 5e4, x0 + 1e5, y0 + 5e4), res = 1000, dtype = "f32")
+  for (f in sides) {
+    expect_null(spec(f, utm))
+  }
+  expect_identical(read(sides, utm), warped(sides, utm))
+  # longitudes past 180: GDAL wraps them into the file's own range
+  wide <- .lookup_file("EPSG:4326", c(178.5, d, 0, -16, 0, -d))
+  expect_null(spec(wide, utm))
+  expect_identical(read(c(wide, wide), utm), warped(c(wide, wide), utm))
+  # a projected tile across it, and one that holds a pole
+  west <- gdalraster::transform_xy(cbind(179.9, -17), "EPSG:4326", "EPSG:32760")
+  expect_null(spec(.lookup_file("EPSG:32760", c(west[[1L]], 100, 0, west[[2L]], 0, -100)), utm))
+  polar <- grid_spec("EPSG:3995", extent = c(-1e5, -1e5, 1e5, 1e5), res = 1000, dtype = "f32")
+  expect_null(spec(.lookup_file("EPSG:3413", c(-15000, 100, 0, 13000, 0, -100)), polar))
+  # a tile well clear of it is looked up
+  expect_false(is.null(spec(.lookup_file("EPSG:4326", c(174, d, 0, -16, 0, -d)), utm)))
+})
+
+test_that("a coordinate that jumps between two nodes goes to the exact transform", {
+  # a target across the meridian, from a tile on one side of it: between two
+  # nodes the source column falls by a whole turn
+  gt <- c(174, 0.01, 0, -16, 0, -0.01)
+  src <- list(gt = gt, nx = 300, ny = 260, crs = gdalraster::srs_to_wkt("EPSG:4326"))
+  g <- grid_spec("EPSG:3832", extent = c(2.5e6, -2.1e6, 3.7e6, -1.7e6), res = 2000, dtype = "f32")
+  map <- .lookup_map(src, g, 0, 0, 600, 200)
+  q <- .transform_cells(
+    cbind(2.5e6 + (rep(0:599, 200) + 0.5) * 2000, -1.7e6 - (rep(0:199, each = 600) + 0.5) * 2000),
+    g@crs, src$crs
+  )
+  col <- floor((q[, 1L] - gt[[1L]]) / gt[[2L]])
+  row <- floor((q[, 2L] - gt[[4L]]) / gt[[6L]])
+  on <- col >= 0 & col < 300 & row >= 0 & row < 260
+  expect_gt(max(abs(diff(q[1:600, 1L]))), 300)
+  expect_identical(map$col, as.integer(ifelse(on, col, -1)))
+  expect_identical(map$row, as.integer(ifelse(on, row, -1)))
+})
+
+test_that("a centre on the source's far edge is off it", {
+  # an odd number of pixels, half a pixel off the target: the last centres
+  # fall on the far edges
+  f <- .lookup_file("EPSG:32631", c(695000, 10, 0, 5800000, 0, -10), nx = 301L)
+  g <- grid_spec("EPSG:32631", extent = c(694985, 5797385, 698035, 5800015), res = 10, dtype = "f32")
+  win <- c(0L, 0L, g@dims[["x"]], g@dims[["y"]])
+  want <- gdal_warp_window(
+    f, 1:2, g, 0L, 0L, win[[3L]], win[[4L]],
+    nodata = -1, out = "raw_f32", exact = TRUE, overviews = FALSE
+  )
+  expect_identical(.looked_up(f, g, win), as.vector(want))
 })
 
 test_that("a masked source keeps the warper, and a mosaic warps it alone", {

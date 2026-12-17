@@ -74,6 +74,12 @@ SEXP garry_nn_map(SEXP X, SEXP Y, SEXP geo) {
       }
       const double tx = fmax(fmax(ex[k], ex[k + 1]), fmax(ex[k + mx], ex[k + mx + 1])) / 4 + 1e-6;
       const double ty = fmax(fmax(ey[k], ey[k + 1]), fmax(ey[k + mx], ey[k + mx + 1])) / 4 + 1e-6;
+      /* a jump between nodes (a longitude's wrap): no interpolation holds */
+      if (tx >= 0.5 || ty >= 0.5) {
+        for (R_xlen_t q = q0; q < q1; q++) c[q] = -2;
+        n_exact += q1 - q0;
+        continue;
+      }
       const double x0 = x[k] + v * (x[k + mx] - x[k]);
       const double y0 = y[k] + v * (y[k + mx] - y[k]);
       const double dx = (x[k + 1] + v * (x[k + mx + 1] - x[k + 1]) - x0) / (double) s;
@@ -113,8 +119,9 @@ SEXP garry_nn_map(SEXP X, SEXP Y, SEXP geo) {
 }
 
 /* Set the cells `exact` of a map (garry_nn_map()) from their own source
- * coordinates, in place, as GDAL's nearest kernel takes a pixel: 1e-10 past
- * a pixel edge rounds to it, and the far edge belongs to the last pixel.
+ * coordinates, in place, as GDAL's nearest kernel takes a pixel: within 1e-10
+ * before a pixel edge counts as past it, so a cell on the source's far edge is
+ * off it.
  * `geo` = (nx, ny, flip). */
 SEXP garry_nn_fix(SEXP map, SEXP X, SEXP Y, SEXP geo) {
   int *pc = INTEGER(VECTOR_ELT(map, 0)), *pr = INTEGER(VECTOR_ELT(map, 1));
@@ -127,7 +134,7 @@ SEXP garry_nn_fix(SEXP map, SEXP X, SEXP Y, SEXP geo) {
     const R_xlen_t k = (R_xlen_t) pe[i];
     pc[k] = pr[k] = -1;
     if (!R_FINITE(x[i]) || !R_FINITE(y[i]) || x[i] < 0 || y[i] < 0 ||
-        x[i] > nx || y[i] > ny) {
+        x[i] + 1e-10 > nx || y[i] + 1e-10 > ny) {
       continue;
     }
     const double fx = fmin(floor(x[i] + 1e-10), nx - 1);

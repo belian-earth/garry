@@ -1835,7 +1835,7 @@ align_to <- function(x, to, resampling = "near") {
 #' pixels, the exact transform's pixels of a source in another projection,
 #' later sources winning where they hold data), decoded, and averaged in
 #' one pass, so the finer grid is never written. A source garry cannot look
-#' up pixel by pixel (a mask band, another datum) is warped alone: its cells
+#' up pixel by pixel (a mask band, another datum, the 180 degree meridian) is warped alone: its cells
 #' match the finer read's under `garry.warp_exact = TRUE`, and with GDAL's
 #' approximate transformer (the default) a cell near a pixel boundary can
 #' take the neighbouring pixel.
