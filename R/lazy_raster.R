@@ -1751,8 +1751,10 @@ focal_kernel <- function(x, weights) {
 #'
 #' A warp takes GDAL's default tolerance, 0.125 source pixels, so a cell
 #' can sit that far from where the exact transform puts it. The
-#' `garry.warp_tolerance` option sets it: 0.001 costs little more for
-#' nearest reads, and 0 is the exact transform, at about five times the cost.
+#' `garry.warp_tolerance` option, or the `GARRY_WARP_TOLERANCE` environment
+#' variable, sets it for a session: a smaller tolerance puts cells closer to
+#' the exact transform and takes longer, and 0 is the exact transform, at
+#' several times the cost. Bands of a STAC catalogue keep GDAL's default.
 #'
 #' Paste fast path: when `x` is already exactly on the target grid
 #' (same CRS, transform, extent and dims; `grid_equal()`), `align_to()`

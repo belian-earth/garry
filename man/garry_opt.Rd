@@ -14,7 +14,9 @@ The option value.
 }
 \description{
 Looks up \code{getOption("garry.<name>")}, falling back to the package
-default. Unknown option names error.
+default. Unknown option names error. \code{warp_tolerance} can also be set
+by the \code{GARRY_WARP_TOLERANCE} environment variable, which the R option
+overrides.
 }
 \seealso{
 \code{\link[=garry_options]{garry_options()}}

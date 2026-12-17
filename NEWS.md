@@ -31,12 +31,14 @@
   fixed blocks.
 * `garry.warp_tolerance` replaces `garry.warp_exact`, which is now an unknown
   option and aborts. It is the warper's error tolerance in source pixels
-  (gdalwarp's `-et`), GDAL's 0.125 by default, for files and windows alike; 0
-  is the exact transformer `garry.warp_exact = TRUE` gave. A small tolerance
-  gives nearly the exact cells at nearly the default's speed. On a synthetic
-  64-band mosaic of 10 m tiles across a UTM zone edge, 0.001 moved 0.03 % of
-  cells from exact against 0.46 %, in about the default's time; 0 took about
-  four times as long.
+  (gdalwarp's `-et`), GDAL's 0.125 by default, for files and windows alike; the
+  `GARRY_WARP_TOLERANCE` environment variable sets it too, under the option.
+  STAC bands keep GDAL's default whatever it says. 0 is the exact transformer
+  `garry.warp_exact = TRUE` gave. A smaller tolerance gives cells nearer the
+  exact ones and takes longer, most on targets that bend rows far, such as a
+  polar grid. On a synthetic 64-band mosaic of 10 m tiles across a UTM zone
+  edge, 0.001 moved 0.03 % of cells from exact against 0.46 %, in about the
+  default's time; 0 took about four times as long.
 * A `garry.*` option with no such name aborts with a `garry_option_error`,
   at run start and at `garry_daemons()`, so a typo or a retired name no
   longer means the default.
