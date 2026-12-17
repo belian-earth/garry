@@ -353,6 +353,15 @@
   straight through GDAL. A 1 GB 64-band file took 2.3 s where it took 5.1, at a
   4 GB peak where it took 7, same cells. The output now keeps the file's own
   metadata.
+* A median over 48 or more dates no longer falls off a cliff, and up to 81
+  dates sort by network, where it was 64. The middle value was picked with one
+  choice per possible count of valid dates; at some lengths (48 with a mask,
+  56 to 62, 64) XLA could not fuse them all, and each one left over sorted the
+  dates again. It is now picked on the bits of the count. The kernel took 12
+  ns/px against 500 at 64 dates, with 1.1 GB less memory for a one-megapixel
+  chunk. On a laptop, a masked composite of a local 3072 x 3072 stack took 6.6
+  s against 12.9 at 48 dates, 8.8 against 15.5 at 64 and 12.5 against 31.0 at
+  80, with the same cells.
 * A median over up to 64 dates sorts by network, where it took `top_k` past 32:
   55 dates cost a third of the time per pixel, for about 1 s more compile.
   Direct-route strips all take one height, so a run compiles one kernel where

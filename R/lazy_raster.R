@@ -1063,12 +1063,6 @@ focal_map <- function(x, fn, radius, bands = NULL, offsets = NULL) {
   matrix(as.integer(offsets), ncol = 2L)
 }
 
-# The most cells a focal median takes, a 9 x 9 window. XLA's CPU backend
-# fuses the sorting network into one vectorised pass up to about here: a
-# median of 81 cells took 10 ns/px, and of 91 cells 396 ns/px with 4.7 GB
-# of compiler and working memory for a one-megapixel chunk.
-.focal_median_max <- 81L
-
 #' Moving-window statistic.
 #'
 #' The median, mean, sum, minimum, maximum or count of valid cells in a
@@ -1124,9 +1118,9 @@ focal_stat <- function(
   }
   window <- rep_len(as.integer(window), 2L)
   n <- prod(window)
-  if (stat == "median" && n > .focal_median_max) {
+  if (stat == "median" && n > .g_median_net_max) {
     cli::cli_abort(c(
-      "A focal median takes at most {(.focal_median_max)} cells, not {n}.",
+      "A focal median takes at most {(.g_median_net_max)} cells, not {n}.",
       "i" = "{.arg window} is {window[[1L]]} x {window[[2L]]}."
     ))
   }
@@ -1186,7 +1180,12 @@ focal_stat <- function(
   force(stat)
   force(nan_rm)
   function(sh) {
-    .g_barrier(if (stat == "median") .focal_median(sh, nan_rm) else .focal_fold(sh, stat, nan_rm))
+    out <- if (stat == "median") {
+      g_median(g_stack(sh), 1L, nan_rm = nan_rm)
+    } else {
+      .focal_fold(sh, stat, nan_rm)
+    }
+    .g_barrier(out)
   }
 }
 
@@ -1210,14 +1209,6 @@ focal_stat <- function(
     return(g_ifelse(cnt == length(sh), out, NaN))
   }
   if (stat %in% c("min", "max")) g_ifelse(cnt > 0, out, NaN) else out
-}
-
-.focal_median <- function(sh, nan_rm) {
-  x <- g_stack(sh)
-  if (!.g_traced(x) || length(sh) == 1L) {
-    return(g_median(x, 1L, nan_rm = nan_rm))
-  }
-  .g_median_net(x, 1L, nan_rm)
 }
 
 #' Shrink the valid-data footprint by a pixel margin.
