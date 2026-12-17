@@ -29,8 +29,9 @@ Alignment stays explicit: binary ops never auto-resample.
 }
 \details{
 A warp takes GDAL's default tolerance, 0.125 source pixels, so a cell
-can sit that far from where the exact transform puts it. Set
-\code{garry.warp_exact = TRUE} for exact warps, at about five times the cost.
+can sit that far from where the exact transform puts it. The
+\code{garry.warp_tolerance} option sets it: 0.001 costs little more for
+nearest reads, and 0 is the exact transform, at about five times the cost.
 
 Paste fast path: when \code{x} is already exactly on the target grid
 (same CRS, transform, extent and dims; \code{grid_equal()}), \code{align_to()}

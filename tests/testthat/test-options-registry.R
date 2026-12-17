@@ -50,7 +50,7 @@ test_that("a garry option with no such name fails, it does not mean the default"
 })
 
 test_that("every option the package reads is registered", {
-  expect_false(garry_opt("warp_exact")) # exactness is opted into
+  expect_identical(garry_opt("warp_tolerance"), 0.125) # GDAL's default
   # garry_opt() fails on an unknown name only when a run reaches that line
   code <- unlist(lapply(.r_sources(), readLines, warn = FALSE))
   code <- sub("^\\s*#.*$", "", code) # roxygen and comments

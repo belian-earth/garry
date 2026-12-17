@@ -1697,8 +1697,7 @@ gdal_grid_spec <- function(path, band = 1L, open_options = character(0)) {
 #' be read one at a time and laid over each window in order
 #' (`gdal_read_window_multi()`): a direct window read where a source lies
 #' on the target's pixels ([.rio_direct_spec()], `partial = TRUE`), and
-#' elsewhere an exact nearest-neighbour warp of that source alone,
-#' clipped to its footprint. Only the sources off the target's pixels
+#' elsewhere a nearest-neighbour warp of that source alone. Only the sources off the target's pixels
 #' pay for warping, and the cells are those the warper gives all the
 #' sources together.
 #'
@@ -2829,9 +2828,8 @@ stage_raw_cube <- function(src, dst_vrt) {
 #' Build a warped VRT of a source onto an exact target grid.
 #'
 #' Delegates every pixel of cross-CRS math to the GDAL warper:
-#' `-te`/`-ts` pin the output grid exactly to `target_grid`. GDAL's default
-#' tolerance applies, 0.125 source pixels, or none under
-#' `garry.warp_exact = TRUE`.
+#' `-te`/`-ts` pin the output grid exactly to `target_grid`, within the
+#' tolerance `garry.warp_tolerance` sets, GDAL's default.
 #' A source nodata goes to the warper as `-srcnodata`, so it never enters
 #' resampling. Area outside the source footprint reads as nodata
 #' (`.warp_dst_nodata()`).
@@ -2883,11 +2881,10 @@ gdal_warp_vrt <- function(
     target_grid@dims[["y"]],
     "-r",
     resampling,
+    "-et",
+    .gdal_num(garry_opt("warp_tolerance")),
     as.vector(rbind("-b", band))
   )
-  if (isTRUE(garry_opt("warp_exact"))) {
-    args <- c(args, "-et", "0")
-  }
   if (length(src_nodata) == 1L) {
     # The node's sentinel, whether the file declares it or the user did:
     # the warper must leave it out of resampling.
@@ -2936,8 +2933,8 @@ gdal_warp_vrt <- function(
 # What a warped VRT is remembered under: see gdal_warp_vrt()'s `alike`.
 .warp_vrt_key <- function(alike, band, target_grid, resampling, src_nodata, open_options) {
   if (!is.null(alike) && !length(open_options)) {
-    exact <- isTRUE(garry_opt("warp_exact"))
-    rlang::hash(list(alike, band, target_grid, resampling, src_nodata, exact))
+    tol <- garry_opt("warp_tolerance")
+    rlang::hash(list(alike, band, target_grid, resampling, src_nodata, tol))
   }
 }
 
@@ -3818,7 +3815,7 @@ gdal_warp_to_buffer <- function(
   srcnodata = NULL,
   resampling = "near",
   band = NULL,
-  exact = FALSE,
+  tolerance = 0.125,
   overviews = TRUE,
   bytes = 4L
 ) {
@@ -3844,11 +3841,7 @@ gdal_warp_to_buffer <- function(
   o <- methods::new(gdalraster::GDALRaster, dsn, FALSE)
   on.exit(o$close(), add = TRUE)
   o$setProjection(wkt)
-  cl <- c("-r", resampling, "-q", "-dstnodata", "nan")
-  if (exact) {
-    # the exact transformer (garry.warp_exact)
-    cl <- c(cl, "-et", "0")
-  }
+  cl <- c("-r", resampling, "-q", "-dstnodata", "nan", "-et", .gdal_num(tolerance))
   if (!overviews) {
     cl <- c(cl, "-ovr", "NONE")
   }
@@ -3904,7 +3897,7 @@ gdal_warp_window <- function(
   out = c("matrix", "raw_f32"),
   scale = numeric(0),
   offset = numeric(0),
-  exact = isTRUE(garry_opt("warp_exact")),
+  tolerance = garry_opt("warp_tolerance"),
   overviews = TRUE,
   open_options = character(0)
 ) {
@@ -3929,7 +3922,7 @@ gdal_warp_window <- function(
     gdal_warp_to_buffer(
       buf, x_size, y_size, gtstr, grid@crs, srcs,
       srcnodata = nodata, resampling = resampling, band = band,
-      exact = exact, overviews = overviews, bytes = bytes
+      tolerance = tolerance, overviews = overviews, bytes = bytes
     )
   }
   # the warper reloads a Zarr band's dimension metadata, repeating the
@@ -3986,11 +3979,10 @@ gdal_warp_window <- function(
 # directly (rows reversed for a south-up one) or warped alone, and laid
 # over the window in source order, a later source's valid cells winning,
 # as the warper mosaics them all. Cells no source covers stay NaN.
-# Direct parts, and warped ones under the exact transformer
-# (garry.warp_exact), are clipped to the source and go in row slabs of
-# about 128 MB across the bands; under GDAL's approximate transformer a
-# pick depends on the warp window, so a warped part takes the whole
-# window in one call, as the warper of all the sources does. A window
+# Direct parts are clipped to the source and go in row slabs of about
+# 128 MB across the bands; a warped part takes the whole window in one
+# call, as the warper of all the sources does, since a pick within the
+# tolerance (garry.warp_tolerance) depends on the warp window. A window
 # one direct source fills is that source's own read when the f32
 # payload is wanted.
 gdal_read_window_multi <- function(
@@ -4008,7 +4000,6 @@ gdal_read_window_multi <- function(
 ) {
   out <- rlang::arg_match(out)
   nb <- length(band)
-  exact <- isTRUE(garry_opt("warp_exact"))
   # each reaching part's share of the window, in window pixels
   shares <- list()
   for (i in seq_along(paths)) {
@@ -4018,7 +4009,7 @@ gdal_read_window_multi <- function(
     r0 <- max(0L, b[[2L]] - y_off)
     r1 <- min(y_size, b[[4L]] - y_off)
     if (c1 > c0 && r1 > r0) {
-      if (isTRUE(decim$parts[[i]]$warp) && !exact) {
+      if (isTRUE(decim$parts[[i]]$warp)) {
         c0 <- 0L
         c1 <- x_size
         r0 <- 0L
@@ -4094,7 +4085,7 @@ gdal_read_window_multi <- function(
   for (sh in shares) {
     w <- sh[["c1"]] - sh[["c0"]]
     q <- sh[["r0"]]
-    whole <- isTRUE(decim$parts[[sh[["i"]]]]$warp) && !exact
+    whole <- isTRUE(decim$parts[[sh[["i"]]]]$warp)
     while (q < sh[["r1"]]) {
       h <- if (whole) sh[["r1"]] - q else min(slab, sh[["r1"]] - q)
       .Call(

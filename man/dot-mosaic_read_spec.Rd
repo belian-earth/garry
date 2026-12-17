@@ -32,8 +32,7 @@ pixel, a later source winning where it holds data, so the sources can
 be read one at a time and laid over each window in order
 (\code{gdal_read_window_multi()}): a direct window read where a source lies
 on the target's pixels (\code{\link[=.rio_direct_spec]{.rio_direct_spec()}}, \code{partial = TRUE}), and
-elsewhere an exact nearest-neighbour warp of that source alone,
-clipped to its footprint. Only the sources off the target's pixels
+elsewhere a nearest-neighbour warp of that source alone. Only the sources off the target's pixels
 pay for warping, and the cells are those the warper gives all the
 sources together.
 }

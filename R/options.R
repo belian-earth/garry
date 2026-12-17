@@ -94,21 +94,22 @@
     desc = "print task-completion progress during distributed drains",
     check = .opt_flag()
   ),
-  # Warp with GDAL's exact transformer. GDAL's default interpolates the
-  # transform along each row to within 0.125 source pixels. A warped VRT of
-  # one source reads by fixed blocks, so its cells never depend on chunks
-  # either way. A window warp (several sources together, a Zarr array, a
-  # source of a mosaic read source by source) takes the window's rows, so
-  # there a cell near a pixel boundary can take the neighbouring pixel in
-  # another window layout unless this is on. A STAC band's warps (the GTI
-  # driver, the composite routes) always take GDAL's default. Off by
-  # default: it costs about 5x on a warped VRT and 3-15x on a one-band
-  # window warp across projections.
-  warp_exact = list(
-    default = FALSE,
+  # The warper's error tolerance in source pixels (gdalwarp -et), GDAL's
+  # default. It interpolates the transform along each row to within this. A
+  # warped VRT of one source reads by fixed blocks, so its cells never depend
+  # on chunks. A window warp (several sources together, a Zarr array, a source
+  # of a mosaic read source by source) takes the window's rows, so there a
+  # cell near a pixel boundary can take the neighbouring pixel in another
+  # window layout. Nearest, 10 m tiles across a UTM zone edge, 64 bands
+  # (2026-12-17): 0.49% of cells at 0.125, 0.013% at 0.001 for about the same
+  # time, none at 0 (the exact transformer) for four to five times the time.
+  # A STAC band's warps (the GTI driver, the composite routes) always take
+  # GDAL's default.
+  warp_tolerance = list(
+    default = 0.125,
     tier = "tuning",
-    desc = "exact transformer for warps of plain files and windows (slower)",
-    check = .opt_flag()
+    desc = "warp error tolerance in source pixels, GDAL's default; 0 is exact (slow)",
+    check = .opt_num(min = 0)
   ),
   # Default open-handle cache depth on READ daemons (garry_daemons()'s
   # read_handles argument when not given explicitly). Depth 1 suits

@@ -28,9 +28,15 @@
   5.7 s, with 68 % of cells moving, p99 17 DN and at most 228; a class map
   read by nearest neighbour took 0.5 s against 5.1 s, with 0.1 % of cells
   changing class. Cells still do not depend on chunks: a warped VRT reads by
-  fixed blocks. `garry.warp_exact = TRUE` brings exact warps back, and now
-  also governs windows, so the old mix of exact files and approximate windows
-  has no setting.
+  fixed blocks.
+* `garry.warp_tolerance` replaces `garry.warp_exact`, which is now an unknown
+  option and aborts. It is the warper's error tolerance in source pixels
+  (gdalwarp's `-et`), GDAL's 0.125 by default, for files and windows alike; 0
+  is the exact transformer `garry.warp_exact = TRUE` gave. A small tolerance
+  gives nearly the exact cells at nearly the default's speed. On a synthetic
+  64-band mosaic of 10 m tiles across a UTM zone edge, 0.001 moved 0.03 % of
+  cells from exact against 0.46 %, in about the default's time; 0 took about
+  four times as long.
 * A `garry.*` option with no such name aborts with a `garry_option_error`,
   at run start and at `garry_daemons()`, so a typo or a retired name no
   longer means the default.
@@ -165,8 +171,8 @@
   64 bands, 4488 x 5727 codes) in 8.5 s instead of 14 s through the
   codes (about 36 s before this release), an OlmoEarth window (128
   bands, through a false-origin shift) in 6.8 s instead of 9.7 s.
-  Cells warped from a reprojected source match the 10 m read's under
-  `garry.warp_exact = TRUE`.
+  Cells warped from a reprojected source match the 10 m read's to the
+  warper's tolerance (`garry.warp_tolerance`).
 * `lazy_dataset(decode = )` takes several sources and Zarr arrays, one
   lookup-table VRT each.
 * `lazy_dataset(decode = )` decodes a file's 8-bit codes before any
@@ -836,11 +842,6 @@
   pixel only when every band held nodata, so one band's sentinel came
   through as a value and, from a later source of a mosaic, overwrote an
   earlier source's data.
-* `garry.warp_exact = TRUE` warps plain files and windows with GDAL's exact
-  transformer, so which source pixel a cell takes never depends on where
-  windows fall. GDAL's default interpolates the transform along each row to
-  within 0.125 source pixels. It is off by default: a one-band warp across
-  projections costs 3-15x more with it.
 * A direct (unwarped) read declines a source whose band has a mask or
   alpha band, which the warper honours and a plain read did not.
 

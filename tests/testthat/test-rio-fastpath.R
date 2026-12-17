@@ -521,7 +521,7 @@ test_that("tiles in two projections read source by source as the warper reads th
   }
   # under the exact transformer a nearest warp takes the same cells
   # whatever window it is given, and the source-by-source read with it
-  withr::local_options(garry.warp_exact = TRUE)
+  withr::local_options(garry.warp_tolerance = 0)
   for (px in c(9, 1e6)) {
     withr::local_options(garry.chunk_target_px = px)
     expect_identical(
@@ -536,6 +536,29 @@ test_that("tiles in two projections read source by source as the warper reads th
     gdal_warp_window(other, 1L, g, 5L, 0L, 7L, 7L, nodata = -1)
   )
   expect_identical(whole, halves)
+})
+
+test_that("garry.warp_tolerance reaches the warper, window and file alike", {
+  f <- fixture_gradient_f32()
+  g <- gdal_grid_spec(f)$grid
+  b <- gdalraster::transform_bounds(g@extent, g@crs, "EPSG:4326")
+  to <- grid_spec("EPSG:4326", extent = b, dims = c(710L, 470L))
+  off <- function(tol, read) {
+    withr::local_options(garry.warp_tolerance = 0)
+    exact <- read()
+    withr::local_options(garry.warp_tolerance = tol)
+    got <- read()
+    sum(!mapply(identical, as.vector(got), as.vector(exact)))
+  }
+  window <- function() gdal_warp_window(f, 1L, to, 0L, 0L, 710L, 470L)
+  file <- function() collect(align_to(lazy_source(f), to, resampling = "near"), distributed = FALSE)
+  for (read in list(window, file)) {
+    loose <- off(5, read)
+    expect_gt(loose, 0)
+    expect_lt(off(1e-4, read), loose)
+  }
+  withr::local_options(garry.warp_tolerance = -1)
+  expect_error(garry:::.garry_opt_check(), class = "garry_option_error")
 })
 
 test_that("a masked source keeps the warper, and a mosaic warps it alone", {
