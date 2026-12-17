@@ -32,12 +32,13 @@ takes, for each 30 m cell, the mean of the nine decoded 10 m values the
 footprint. The coarsening runs inside the read: each window's finer
 cells are assembled from the sources as the nearest-neighbour read of
 them assembles them (a direct window read of a source on those cells'
-pixels, a nearest warp of any other source alone, later sources
-winning where they hold data), decoded, and averaged in one pass, so
-the finer grid is never written. Cells warped from a reprojected
-source match the finer read's under \code{garry.warp_exact = TRUE}; with
-GDAL's approximate transformer (the default) a cell near a pixel
-boundary can take the neighbouring pixel.
+pixels, the exact transform's pixels of a source in another projection,
+later sources winning where they hold data), decoded, and averaged in
+one pass, so the finer grid is never written. A source garry cannot look
+up pixel by pixel (a mask band, another datum) is warped alone: its cells
+match the finer read's under \code{garry.warp_exact = TRUE}, and with GDAL's
+approximate transformer (the default) a cell near a pixel boundary can
+take the neighbouring pixel.
 
 Version 1 coarsens reads only: \code{x} must come straight from
 \code{\link[=lazy_dataset]{lazy_dataset()}} or \code{\link[=lazy_source]{lazy_source()}} (decoded or not) by

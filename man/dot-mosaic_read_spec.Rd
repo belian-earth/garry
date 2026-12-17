@@ -21,7 +21,8 @@ source's own pixels, unless the file declares none.}
 \value{
 \code{NULL} (the warper reads them together), or a list with
 \code{fx = fy = 1}, \code{resamp}, the target \code{grid} and \code{parts}, one a source:
-its \code{\link[=.rio_direct_spec]{.rio_direct_spec()}} result, or \code{list(warp = TRUE)}, each with
+its \code{\link[=.rio_direct_spec]{.rio_direct_spec()}} result, or \code{list(warp = TRUE)} with what a
+\code{lookup} of it needs (\code{NULL} where the warper serves), each with
 \code{box}, its footprint in target pixels \code{c(c0, r0, c1, r1)}.
 }
 \description{
@@ -32,9 +33,10 @@ pixel, a later source winning where it holds data, so the sources can
 be read one at a time and laid over each window in order
 (\code{gdal_read_window_multi()}): a direct window read where a source lies
 on the target's pixels (\code{\link[=.rio_direct_spec]{.rio_direct_spec()}}, \code{partial = TRUE}), and
-elsewhere an exact nearest-neighbour warp of that source alone,
-clipped to its footprint. Only the sources off the target's pixels
-pay for warping, and the cells are those the warper gives all the
+elsewhere a lookup of each cell's pixel in that source
+(\code{gdal_lookup_window()}), or a nearest-neighbour warp of it alone where
+a lookup cannot serve. Only the sources off the target's pixels pay for
+a transform, and the cells are those the exact warper gives all the
 sources together.
 }
 \details{

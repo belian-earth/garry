@@ -1541,21 +1541,8 @@ gdal_grid_spec <- function(path, band = 1L, open_options = character(0)) {
     return(NULL)
   }
   ds <- .gdal_probe(src_path)
-  # A mask or alpha band hides cells a plain read returns; the warper
-  # honours it, so such a source keeps the warper.
-  for (b in band) {
-    mf <- ds$getMaskFlags(b)
-    if (isTRUE(mf$PER_DATASET) || isTRUE(mf$ALPHA)) {
-      return(NULL)
-    }
-  }
-  gt <- ds$getGeoTransform()
-  if (length(gt) != 6L || anyNA(gt)) {
-    return(NULL)
-  }
-  # Axis-aligned only: a rotated source cannot be expressed as a window.
-  # A south-up one is read from its northern edge with its rows reversed.
-  if (gt[[3L]] != 0 || gt[[5L]] != 0 || gt[[2L]] <= 0 || gt[[6L]] == 0) {
+  gt <- .plain_read_transform(ds, band)
+  if (is.null(gt)) {
     return(NULL)
   }
   flip <- gt[[6L]] > 0
@@ -1607,17 +1594,8 @@ gdal_grid_spec <- function(path, band = 1L, open_options = character(0)) {
       }
     }
   }
-  if ((partial || flip || (interp && on_pixels)) && length(nodata) == 1L) {
-    # the warper takes the node's sentinel alone; a plain read also masks
-    # the file's own, so a file whose own differs keeps the warper
-    for (b in band) {
-      file_nd <- ds$getNoDataValue(b)
-      if (
-        !is.na(file_nd) && !identical(as.numeric(file_nd), as.numeric(nodata))
-      ) {
-        return(NULL)
-      }
-    }
+  if ((partial || flip || (interp && on_pixels)) && !.plain_read_nodata(ds, band, nodata)) {
+    return(NULL)
   }
   # A flipped read, and one source's share of a mosaic, take the target
   # on the source's own pixels only; a decoded read reads full rows and
@@ -1655,6 +1633,38 @@ gdal_grid_spec <- function(path, band = 1L, open_options = character(0)) {
     nx = as.integer(ds$getRasterXSize()),
     ny = as.integer(ds$getRasterYSize())
   )
+}
+
+# The geotransform of a source whose bands a plain window read returns as the
+# warper sees them, or NULL. A mask or alpha band hides cells a plain read
+# returns, so such a source keeps the warper. Axis-aligned only: a rotated
+# source cannot be expressed as a window. A south-up one is read from its
+# northern edge with its rows reversed.
+.plain_read_transform <- function(ds, band) {
+  for (b in band) {
+    mf <- ds$getMaskFlags(b)
+    if (isTRUE(mf$PER_DATASET) || isTRUE(mf$ALPHA)) {
+      return(NULL)
+    }
+  }
+  gt <- ds$getGeoTransform()
+  if (length(gt) != 6L || anyNA(gt)) {
+    return(NULL)
+  }
+  if (gt[[3L]] != 0 || gt[[5L]] != 0 || gt[[2L]] <= 0 || gt[[6L]] == 0) {
+    return(NULL)
+  }
+  gt
+}
+
+# Does a plain read mask what the warper would under the node's `nodata`?
+# The warper takes the node's sentinel alone; a plain read also masks the
+# file's own, so a file whose own differs keeps the warper.
+.plain_read_nodata <- function(ds, band, nodata) {
+  length(nodata) != 1L || all(vapply(band, function(b) {
+    own <- ds$getNoDataValue(b)
+    is.na(own) || identical(as.numeric(own), as.numeric(nodata))
+  }, logical(1)))
 }
 
 # Could `target` be a window of `src`, or its decimation? The grid says so
@@ -1697,9 +1707,10 @@ gdal_grid_spec <- function(path, band = 1L, open_options = character(0)) {
 #' be read one at a time and laid over each window in order
 #' (`gdal_read_window_multi()`): a direct window read where a source lies
 #' on the target's pixels ([.rio_direct_spec()], `partial = TRUE`), and
-#' elsewhere an exact nearest-neighbour warp of that source alone,
-#' clipped to its footprint. Only the sources off the target's pixels
-#' pay for warping, and the cells are those the warper gives all the
+#' elsewhere a lookup of each cell's pixel in that source
+#' (`gdal_lookup_window()`), or a nearest-neighbour warp of it alone where
+#' a lookup cannot serve. Only the sources off the target's pixels pay for
+#' a transform, and the cells are those the exact warper gives all the
 #' sources together.
 #'
 #' Float sources whose nodata is not NaN keep the warper when any two
@@ -1711,7 +1722,8 @@ gdal_grid_spec <- function(path, band = 1L, open_options = character(0)) {
 #' @param paths The source paths, in mosaic order.
 #' @return `NULL` (the warper reads them together), or a list with
 #'   `fx = fy = 1`, `resamp`, the target `grid` and `parts`, one a source:
-#'   its [.rio_direct_spec()] result, or `list(warp = TRUE)`, each with
+#'   its [.rio_direct_spec()] result, or `list(warp = TRUE)` with what a
+#'   `lookup` of it needs (`NULL` where the warper serves), each with
 #'   `box`, its footprint in target pixels `c(c0, r0, c1, r1)`.
 #' @keywords internal
 .mosaic_read_spec <- function(
@@ -1764,7 +1776,7 @@ gdal_grid_spec <- function(path, band = 1L, open_options = character(0)) {
       if (is.null(box)) {
         return(NULL)
       }
-      p <- list(warp = TRUE, box = box)
+      p <- list(warp = TRUE, box = box, lookup = .lookup_spec(ds, target_grid, band, nodata, box))
     } else {
       p$box <- c(-p$x_off, -p$y_off, p$nx - p$x_off, p$ny - p$y_off)
     }
@@ -1790,6 +1802,31 @@ gdal_grid_spec <- function(path, band = 1L, open_options = character(0)) {
     }
   }
   list(fx = 1L, fy = 1L, resamp = "NEAREST", grid = target_grid, parts = parts)
+}
+
+# What a nearest read of a source in another projection needs to look its
+# pixels up (gdal_lookup_window()), or NULL where the warper must serve it:
+# a source a plain read does not return as the warper sees it, one on
+# another datum (where PROJ picks among several operations by area), or a
+# target much coarser than the source, which the warper may take from an
+# overview. `box` is the source's footprint in target pixels.
+.lookup_spec <- function(ds, target_grid, band, nodata, box) {
+  gt <- .plain_read_transform(ds, band)
+  tt <- target_grid@transform
+  if (is.null(gt) || tt[[3L]] != 0 || tt[[5L]] != 0 || !.plain_read_nodata(ds, band, nodata)) {
+    return(NULL)
+  }
+  crs <- ds$getProjectionRef()
+  if (!nzchar(crs) || !.crs_same_datum(crs, target_grid@crs)) {
+    return(NULL)
+  }
+  nx <- ds$getRasterXSize()
+  ny <- ds$getRasterYSize()
+  cells <- (box[[3L]] - box[[1L]]) * (box[[4L]] - box[[2L]])
+  if (as.numeric(nx) * ny > 2 * cells) {
+    return(NULL)
+  }
+  list(gt = gt, nx = nx, ny = ny, crs = crs)
 }
 
 # Shared tail of a window read: nodata sentinel -> NaN, band affine, and
@@ -3986,13 +4023,14 @@ gdal_warp_window <- function(
 # directly (rows reversed for a south-up one) or warped alone, and laid
 # over the window in source order, a later source's valid cells winning,
 # as the warper mosaics them all. Cells no source covers stay NaN.
-# Direct parts, and warped ones under the exact transformer
-# (garry.warp_exact), are clipped to the source and go in row slabs of
-# about 128 MB across the bands; under GDAL's approximate transformer a
-# pick depends on the warp window, so a warped part takes the whole
-# window in one call, as the warper of all the sources does. A window
-# one direct source fills is that source's own read when the f32
-# payload is wanted.
+# A source in another projection is looked up (gdal_lookup_window()) where
+# it can be, and warped where it cannot. Direct and looked-up parts, and
+# warped ones under the exact transformer (garry.warp_exact), are clipped
+# to the source and go in row slabs of about 128 MB across the bands;
+# under GDAL's approximate transformer a pick depends on the warp window,
+# so a warped part takes the whole window in one call, as the warper of
+# all the sources does. A window one direct source fills is that source's
+# own read when the f32 payload is wanted.
 gdal_read_window_multi <- function(
   paths,
   band,
@@ -4009,6 +4047,7 @@ gdal_read_window_multi <- function(
   out <- rlang::arg_match(out)
   nb <- length(band)
   exact <- isTRUE(garry_opt("warp_exact"))
+  whole <- function(p) isTRUE(p$warp) && is.null(p$lookup) && !exact
   # each reaching part's share of the window, in window pixels
   shares <- list()
   for (i in seq_along(paths)) {
@@ -4018,7 +4057,7 @@ gdal_read_window_multi <- function(
     r0 <- max(0L, b[[2L]] - y_off)
     r1 <- min(y_size, b[[4L]] - y_off)
     if (c1 > c0 && r1 > r0) {
-      if (isTRUE(decim$parts[[i]]$warp) && !exact) {
+      if (whole(decim$parts[[i]])) {
         c0 <- 0L
         c1 <- x_size
         r0 <- 0L
@@ -4094,9 +4133,17 @@ gdal_read_window_multi <- function(
   for (sh in shares) {
     w <- sh[["c1"]] - sh[["c0"]]
     q <- sh[["r0"]]
-    whole <- isTRUE(decim$parts[[sh[["i"]]]]$warp) && !exact
+    part <- decim$parts[[sh[["i"]]]]
     while (q < sh[["r1"]]) {
-      h <- if (whole) sh[["r1"]] - q else min(slab, sh[["r1"]] - q)
+      h <- if (whole(part)) sh[["r1"]] - q else min(slab, sh[["r1"]] - q)
+      if (!is.null(part$lookup)) {
+        gdal_lookup_window(
+          buf, c(nb, x_size, y_size), paths[[sh[["i"]]]], band, part$lookup,
+          decim$grid, c(x_off, y_off), c(sh[["c0"]], q, w, h), nodata
+        )
+        q <- q + h
+        next
+      }
       .Call(
         "garry_paste_f32",
         buf,
@@ -4122,6 +4169,128 @@ gdal_read_window_multi <- function(
   }
   v <- readBin(buf, "numeric", n = as.numeric(x_size) * y_size * nb, size = 4L)
   .gdal_finish_planes(v, nb, y_size, x_size, scale, offset, out)
+}
+
+# The lattice a looked-up window is transformed on, in cells, and the most
+# source pixels it reads for each cell it fills before it goes in halves.
+.lookup_step <- 32L
+.lookup_spread <- 1.5
+
+# Lay one source's share of a nearest window over the f32 buffer `buf`
+# ((nb, x, y) = `dims`), in place, without the warper: the share's cells
+# (`part` = c0, r0, width, height in the window, whose own offset on `grid`
+# is `off`) are mapped to the source's pixels, the source window they fall
+# in is read plainly, and each cell takes its pixel.
+#
+# The pixels are those of GDAL's exact transformer, so a cell does not
+# depend on the window asking for it, at a fraction of the cost: the exact
+# transform runs on a lattice and for the few cells an interpolation could
+# place wrongly (garry_nn_map()). It matters most where every band is a
+# read of its own (a band-interleaved file), as each then repeats the
+# transform.
+#
+# A rotated share falls in a source window larger than itself, most of all
+# a wide and shallow one, so it is halved along its longer side until the
+# window is mostly cells it takes. A share off the source reads nothing.
+gdal_lookup_window <- function(buf, dims, path, band, src, grid, off, part, nodata) {
+  w <- part[[3L]]
+  h <- part[[4L]]
+  map <- .lookup_map(src, grid, off[[1L]] + part[[1L]], off[[2L]] + part[[2L]], w, h)
+  take <- function(q0, r0, q1, r1) {
+    box <- .Call("garry_nn_box", map, as.numeric(c(w, q0, r0, q1, r1)), PACKAGE = "garry")
+    if (box[[5L]] == 0) {
+      return(invisible())
+    }
+    if (
+      box[[3L]] * box[[4L]] > .lookup_spread * box[[5L]] &&
+        max(q1 - q0, r1 - r0) > 512
+    ) {
+      if (q1 - q0 >= r1 - r0) {
+        mid <- (q0 + q1) %/% 2
+        take(q0, r0, mid, r1)
+        take(mid, r0, q1, r1)
+      } else {
+        mid <- (r0 + r1) %/% 2
+        take(q0, r0, q1, mid)
+        take(q0, mid, q1, r1)
+      }
+      return(invisible())
+    }
+    px <- gdal_read_window(
+      path, band, box[[1L]], box[[2L]], box[[3L]], box[[4L]],
+      nodata = nodata, out = "raw_f32"
+    )
+    .Call(
+      "garry_nn_gather", buf, px, map,
+      as.numeric(c(dims, part[1:3], q0, r0, q1, r1, box[1:4])),
+      PACKAGE = "garry"
+    )
+    invisible()
+  }
+  take(0, 0, w, h)
+  invisible(buf)
+}
+
+# The source column and row of each cell of a window of `grid`
+# (garry_nn_map()). Cell centres come from the whole grid's origin, so they
+# are the same numbers whatever the window.
+.lookup_map <- function(src, grid, x_off, y_off, w, h) {
+  tt <- grid@transform
+  gt <- src$gt
+  # source pixels, in file order, of the target cells (cx, cy)
+  px <- function(cx, cy) {
+    q <- .transform_cells(
+      cbind(
+        tt[[1L]] + (x_off + cx + 0.5) * tt[[2L]],
+        tt[[4L]] + (y_off + cy + 0.5) * tt[[6L]]
+      ),
+      grid@crs,
+      src$crs
+    )
+    list((q[, 1L] - gt[[1L]]) / gt[[2L]], (q[, 2L] - gt[[4L]]) / gt[[6L]])
+  }
+  s <- .lookup_step
+  nodes <- function(n) (seq_len((n - 1) %/% s + 4) - 2) * s
+  mx <- nodes(w)
+  my <- nodes(h)
+  flip <- gt[[6L]] > 0
+  at <- px(rep(mx, length(my)), rep(my, each = length(mx)))
+  map <- .Call(
+    "garry_nn_map", at[[1L]], at[[2L]],
+    as.numeric(c(s, w, h, src$nx, src$ny, flip)),
+    PACKAGE = "garry"
+  )
+  if (length(map$exact)) {
+    at <- px(map$exact %% w, map$exact %/% w)
+    .Call(
+      "garry_nn_fix", map, at[[1L]], at[[2L]],
+      as.numeric(c(src$nx, src$ny, flip)),
+      PACKAGE = "garry"
+    )
+  }
+  map
+}
+
+# transform_xy(), with NA for a point that has no image: it warns where some
+# fail and stops where all do.
+.transform_cells <- function(xy, from, to) {
+  tryCatch(
+    withCallingHandlers(
+      .gdal_quiet_errors(gdalraster::transform_xy(xy, from, to)),
+      warning = function(w) {
+        if (grepl("failed to transform", conditionMessage(w), fixed = TRUE)) {
+          invokeRestart("muffleWarning")
+        }
+      }
+    ),
+    error = function(e) {
+      if (!grepl("failed for all points", conditionMessage(e), fixed = TRUE)) {
+        stop(e)
+      }
+      xy[] <- NA_real_
+      xy
+    }
+  )
 }
 
 # Read one window of a coarsened warp (.coarsen_read_plan()): its finer

@@ -97,10 +97,11 @@
   # Warp with GDAL's exact transformer. GDAL's default interpolates the
   # transform along each row to within 0.125 source pixels. A warped VRT of
   # one source reads by fixed blocks, so its cells never depend on chunks
-  # either way. A window warp (several sources together, a Zarr array, a
-  # source of a mosaic read source by source) takes the window's rows, so
-  # there a cell near a pixel boundary can take the neighbouring pixel in
-  # another window layout unless this is on. A STAC band's warps (the GTI
+  # either way. A window warp (several sources together, a Zarr array) takes
+  # the window's rows, so there a cell near a pixel boundary can take the
+  # neighbouring pixel in another window layout unless this is on. A mosaic's
+  # nearest read takes the exact pixels of most reprojected sources either way
+  # (gdal_lookup_window()). A STAC band's warps (the GTI
   # driver, the composite routes) always take GDAL's default. Off by
   # default: it costs about 5x on a warped VRT and 3-15x on a one-band
   # window warp across projections.

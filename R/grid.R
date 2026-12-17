@@ -183,6 +183,23 @@ crs_equal <- function(a, b) {
   sub(',AUTHORITY\\["[^"]*","[^"]*"\\]\\]$', "]", wkt)
 }
 
+# Are two CRSs on one datum, so that one operation, with no grid or
+# parameter choice, takes either to the other?
+.crs_same_datum <- function(a, b) {
+  datum <- function(crs) {
+    wkt <- gdalraster::srs_to_wkt(crs)
+    if (grepl("TOWGS84[", wkt, fixed = TRUE)) {
+      return(NA_character_)
+    }
+    rx <- 'DATUM\\["[^"]*",SPHEROID\\["[^"]*",[^],]*,[^],]*'
+    pm <- 'PRIMEM\\["[^"]*",[^],]*'
+    m <- c(regmatches(wkt, regexpr(rx, wkt)), regmatches(wkt, regexpr(pm, wkt)))
+    if (length(m) == 2L) paste(m, collapse = "|") else NA_character_
+  }
+  da <- datum(a)
+  !is.na(da) && identical(da, datum(b))
+}
+
 # How far apart are the false origins of two CRSs that are otherwise the
 # same (UTM north and south of one zone)? Coordinates differ by exactly
 # this shift: x_a = x_b - shift[1], y_a = y_b - shift[2], in the CRS's

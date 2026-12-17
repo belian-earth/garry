@@ -538,6 +538,122 @@ test_that("tiles in two projections read source by source as the warper reads th
   expect_identical(whole, halves)
 })
 
+# An nx x 260 px Int16 file of distinct-ish values with a nodata block.
+.lookup_file <- function(crs, gt, nx = 300L) {
+  f <- withr::local_tempfile(fileext = ".tif", .local_envir = parent.frame())
+  ds <- gdalraster::create("GTiff", f, nx, 260L, 2L, "Int16", return_obj = TRUE)
+  ds$setProjection(gdalraster::srs_to_wkt(crs))
+  ds$setGeoTransform(gt)
+  for (b in 1:2) {
+    v <- (seq_len(nx * 260L) * (b + 6L)) %% 30011L
+    v[c(1:50, 20000:20400)] <- -1L
+    ds$setNoDataValue(b, -1)
+    ds$write(b, 0L, 0L, nx, 260L, v)
+  }
+  ds$close()
+  f
+}
+
+# The window of `g` a lookup of `f` gives, as a (2, y, x) cube.
+.looked_up <- function(f, g, win, nodata = -1) {
+  box <- gdal_footprint_px(f, g)
+  src <- .lookup_spec(.gdal_probe(f), g, 1:2, nodata, box)
+  buf <- .Call("garry_paste_f32", NULL, raw(0), as.numeric(c(2, win[3:4], 0, 0, 0, 0)), PACKAGE = "garry")
+  gdal_lookup_window(buf, c(2, win[3:4]), f, 1:2, src, g, win[1:2], c(0, 0, win[3:4]), nodata)
+  buf
+}
+
+test_that("a looked-up window holds the cells of GDAL's exact warp", {
+  cases <- list(
+    # crs, geotransform, target crs, target resolution
+    south_up = list("EPSG:32721", c(815000, 10, 0, 7870080, 0, 10), "EPSG:32722", 10),
+    north_up = list("EPSG:32631", c(695000, 10, 0, 5800000, 0, -10), "EPSG:32632", 10),
+    finer = list("EPSG:32721", c(815000, 10, 0, 7870080, 0, 10), "EPSG:32722", 3.7),
+    high_lat = list("EPSG:32633", c(500000, 10, 0, 8700000, 0, -10), "EPSG:32635", 10),
+    to_degrees = list("EPSG:32721", c(815000, 10, 0, 7870080, 0, -10), "EPSG:4326", 1e-4),
+    from_degrees = list("EPSG:4326", c(-54.1, 1e-4, 0, -19, 0, -1e-4), "EPSG:32722", 10),
+    # cell centres on the source's pixel edges, where every cell is a tie
+    on_edges = list("EPSG:4326", c(10, 0.01, 0, 20, 0, -0.01), "EPSG:4326", 0.02 / 3)
+  )
+  for (nm in names(cases)) {
+    z <- cases[[nm]]
+    gt <- z[[2L]]
+    f <- .lookup_file(z[[1L]], gt)
+    ys <- gt[[4L]] + c(0, 260) * gt[[6L]]
+    b <- gdalraster::transform_bounds(
+      c(gt[[1L]], min(ys), gt[[1L]] + 300 * gt[[2L]], max(ys)), z[[1L]], z[[3L]]
+    )
+    # a window past the source on every side
+    r <- z[[4L]]
+    nx <- as.integer(ceiling((b[[3L]] - b[[1L]]) / r)) + 20L
+    ny <- as.integer(ceiling((b[[4L]] - b[[2L]]) / r)) + 20L
+    x0 <- b[[1L]] - 10 * r
+    y1 <- b[[4L]] + 10 * r
+    g <- grid_spec(z[[3L]], extent = c(x0, y1 - ny * r, x0 + nx * r, y1), dims = c(nx, ny), dtype = "f32")
+    for (win in list(c(0L, 0L, nx, ny), c(37L, 41L, 1L, 1L), c(5L, 90L, nx - 9L, 2L), c(33L, 8L, 65L, 97L))) {
+      want <- gdal_warp_window(
+        f, 1:2, g, win[[1L]], win[[2L]], win[[3L]], win[[4L]],
+        nodata = -1, out = "raw_f32", exact = TRUE, overviews = FALSE
+      )
+      expect_identical(.looked_up(f, g, win), as.vector(want), info = paste(nm, toString(win)))
+    }
+    expect_gt(mean(!is.nan(readBin(want, "numeric", 2 * 65 * 97, 4L))), 0.5)
+  }
+})
+
+test_that("a wide shallow share reads its source in pieces", {
+  f <- .lookup_file("EPSG:32721", c(815000, 10, 0, 7870080, 0, 10), nx = 2400L)
+  p <- gdalraster::transform_xy(cbind(815000, 7871000), "EPSG:32721", "EPSG:32722")
+  g <- grid_spec(
+    "EPSG:32722",
+    extent = c(p[[1L]], p[[2L]] - 200, p[[1L]] + 24000, p[[2L]]),
+    dims = c(2400L, 20L), dtype = "f32"
+  )
+  seen <- NULL
+  read <- gdal_read_window
+  testthat::local_mocked_bindings(gdal_read_window = function(path, band, x_off, y_off, x_size, y_size, ...) {
+    seen <<- c(seen, x_size * y_size)
+    read(path, band, x_off, y_off, x_size, y_size, ...)
+  })
+  win <- c(0L, 0L, 2400L, 20L)
+  got <- .looked_up(f, g, win)
+  expect_gt(length(seen), 1L)
+  want <- gdal_warp_window(f, 1:2, g, 0L, 0L, 2400L, 20L, nodata = -1, out = "raw_f32", exact = TRUE, overviews = FALSE)
+  expect_identical(got, as.vector(want))
+  # a share off the source reads nothing
+  seen <- NULL
+  far <- grid_spec("EPSG:32722", extent = c(5e5, 7e6, 501000, 7001000), res = 10, dtype = "f32")
+  src <- .lookup_spec(.gdal_probe(f), g, 1:2, -1, gdal_footprint_px(f, g))
+  buf <- .Call("garry_paste_f32", NULL, raw(0), as.numeric(c(2, 50, 50, 0, 0, 0, 0)), PACKAGE = "garry")
+  gdal_lookup_window(buf, c(2, 50, 50), f, 1:2, src, far, c(0, 0), c(0, 0, 50, 50), -1)
+  expect_null(seen)
+  expect_true(all(is.nan(readBin(buf, "numeric", 5000L, 4L))))
+})
+
+test_that("a point with no image leaves its cell empty", {
+  xy <- cbind(c(500000, 1e12), c(7e6, 1e12))
+  got <- expect_no_warning(.transform_cells(xy, "EPSG:32722", "EPSG:4326"))
+  expect_true(all(is.finite(got[1L, ])))
+  expect_false(any(is.finite(got[2L, ])))
+  expect_false(any(is.finite(.transform_cells(xy[2L, , drop = FALSE], "EPSG:32722", "EPSG:4326"))))
+  expect_error(.transform_cells(xy, "EPSG:32722", "not a crs"))
+})
+
+test_that("only a source a plain read serves on one datum is looked up", {
+  f <- .lookup_file("EPSG:32721", c(815000, 10, 0, 7870080, 0, 10))
+  spec <- function(crs, res, nodata = -1) {
+    p <- gdalraster::transform_xy(cbind(816000, 7871000), "EPSG:32721", crs)
+    g <- grid_spec(crs, extent = c(p[[1L]], p[[2L]] - 100 * res, p[[1L]] + 100 * res, p[[2L]]), res = res)
+    .lookup_spec(.gdal_probe(f), g, 1:2, nodata, gdal_footprint_px(f, g))
+  }
+  expect_false(is.null(spec("EPSG:32722", 10)))
+  expect_null(spec("EPSG:32722", 30)) # coarser than the source
+  expect_null(spec("EPSG:32722", 10, nodata = -2)) # the file masks its own
+  expect_null(spec("EPSG:29192", 10)) # SAD69
+  expect_true(.crs_same_datum("EPSG:32722", "EPSG:4326"))
+  expect_false(.crs_same_datum("EPSG:32632", "EPSG:3035")) # ETRS89
+})
+
 test_that("a masked source keeps the warper, and a mosaic warps it alone", {
   tiles <- .south_up_tiles(1L)
   g <- .south_up_grid()

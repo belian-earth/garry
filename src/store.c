@@ -910,6 +910,12 @@ SEXP garry_bin_nan(SEXP path, SEXP sentinel) {
 /* src/adopt.c */
 SEXP garry_pjrt_adopt(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 
+/* src/nearest.c */
+SEXP garry_nn_map(SEXP, SEXP, SEXP);
+SEXP garry_nn_fix(SEXP, SEXP, SEXP, SEXP);
+SEXP garry_nn_box(SEXP, SEXP);
+SEXP garry_nn_gather(SEXP, SEXP, SEXP, SEXP);
+
 static const R_CallMethodDef CallEntries[] = {
   {"garry_join_bands", (DL_FUNC) &garry_join_bands, 4},
   {"garry_plane_new", (DL_FUNC) &garry_plane_new, 1},
@@ -925,6 +931,10 @@ static const R_CallMethodDef CallEntries[] = {
   {"garry_decode_into", (DL_FUNC) &garry_decode_into, 5},
   {"garry_flip_rows", (DL_FUNC) &garry_flip_rows, 3},
   {"garry_paste_f32", (DL_FUNC) &garry_paste_f32, 3},
+  {"garry_nn_map", (DL_FUNC) &garry_nn_map, 3},
+  {"garry_nn_fix", (DL_FUNC) &garry_nn_fix, 4},
+  {"garry_nn_box", (DL_FUNC) &garry_nn_box, 2},
+  {"garry_nn_gather", (DL_FUNC) &garry_nn_gather, 4},
   {"garry_malloc_trim", (DL_FUNC) &garry_malloc_trim, 0},
   {"garry_sv_plane", (DL_FUNC) &garry_sv_plane, 6},
   {"garry_fold_int_into", (DL_FUNC) &garry_fold_int_into, 5},

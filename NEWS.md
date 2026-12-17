@@ -116,6 +116,18 @@
 * `write_tif()` takes `cog` as `TRUE` or `FALSE` alone, and refuses
   `overview_resampling` without `cog = TRUE`. `collect()` takes
   `distributed` as `TRUE` or `FALSE` alone.
+* A nearest-neighbour mosaic of tiles in several projections takes each cell's
+  pixel as GDAL's exact transformer does, whatever `garry.warp_exact` says, so
+  by default some cells near a pixel edge take the neighbouring pixel, and no
+  cell depends on the window it was read in. Under `warp_exact = TRUE` nothing
+  moves. Those reads no longer go through the warper: garry transforms a
+  lattice of cells, interpolates, and transforms again only the cells an
+  interpolation could misplace (about 0.02 %). The warper transformed every
+  cell for every band, as each band of a band-interleaved file is a read of its
+  own. A 64-band 30 m cube across a UTM zone edge (synthetic tiles, 3600 x 3000
+  cells at 10 m) took 5.8 s against 34.8 with exact warps and 12.0 with
+  approximate ones. Sources on another datum or with a mask band, and targets
+  much coarser than the source, are still warped.
 
 ## New features
 
