@@ -1457,9 +1457,12 @@ g_max <- function(x, dims = NULL, nan_rm = FALSE) {
   })
 }
 
-# The longest axis a median sorts by network. 55 dates cost 568 ns/px in the
-# network against 1,926 in top_k, for about 1 s more compile per shape.
-.g_median_net_max <- 64L
+# The most values a median sorts by network, along an axis or in a focal
+# window (9 x 9). XLA's CPU backend fuses the network into one vectorised
+# pass up to about here: on 20 cores a median of 81 values took 17 ns/px
+# against 2,400 in top_k, and one of 85 took 416, with 1.2 GB more memory
+# for a one-megapixel chunk.
+.g_median_net_max <- 81L
 
 #' @rdname g-reductions
 #' @export
@@ -1512,22 +1515,37 @@ g_median <- function(x, dims = NULL, nan_rm = FALSE) {
   # simplifier refactors lo * 0.5 + hi * 0.5 into (lo + hi) * 0.5, which
   # overflows near the dtype's limit
   w <- g_cast(cnt, .g_dtype(x)) * 0 + 0.5
-  mid <- function(k) {
-    if (k %% 2L) {
-      s[[(k + 1L) %/% 2L]]
-    } else {
-      s[[k %/% 2L]] * (1 - w) + s[[k %/% 2L + 1L]] * w
-    }
-  }
+  even <- function(lo, hi) lo * (1 - w) + hi * w
   if (!nan_rm) {
     # a NaN anywhere in the slice makes it NaN, as in anvl
-    return(g_ifelse(cnt == n, mid(n), NaN))
+    k <- n %/% 2L
+    mid <- if (n %% 2L) s[[k + 1L]] else even(s[[k]], s[[k + 1L]])
+    return(g_ifelse(cnt == n, mid, NaN))
   }
-  out <- .g_scalar_like(s[[1L]], NaN) # all-NaN slices match no count
-  for (k in seq_len(n)) {
-    out <- g_ifelse(cnt == k, mid(k), out)
+  # The middle planes, (cnt - 1) %/% 2 and cnt %/% 2 counted from 0. An odd
+  # count's are the same one.
+  lo <- .g_pick_plane(s[seq_len((n + 1L) %/% 2L)], g_shiftr(cnt - 1L, 1L))
+  hi <- .g_pick_plane(s[seq_len(n %/% 2L + 1L)], g_shiftr(cnt, 1L))
+  out <- g_ifelse(g_bitand(cnt, 1L) == 1L, lo, even(lo, hi))
+  g_ifelse(cnt == 0L, NaN, out)
+}
+
+# planes[[i + 1]] at each pixel's own i, an integer array counted from 0: a
+# knockout on the bits of i, log2(n) choices deep. A chain of n choices, one
+# per plane, outgrew XLA's fusion at some lengths, and each choice left over
+# recomputed the whole sorting network: a median of 64 dates took 500 ns/px
+# against 12, and 63 dates 12. Where i is out of range the result is one of
+# the planes, for the caller to replace.
+.g_pick_plane <- function(planes, i) {
+  while (length(planes) > 1L) {
+    odd <- g_bitand(i, 1L) == 1L
+    n <- length(planes)
+    planes <- lapply(seq(1L, n, by = 2L), function(j) {
+      if (j < n) g_ifelse(odd, planes[[j + 1L]], planes[[j]]) else planes[[j]]
+    })
+    i <- g_shiftr(i, 1L)
   }
-  out
+  planes[[1L]]
 }
 
 # Comparators (i, j), i < j, of Batcher's odd-even merge sort for n

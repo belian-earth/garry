@@ -110,13 +110,21 @@ test_that("every sorting network sorts", {
   # Past that 2^n inputs are too many: random permutations, at every size
   # g_median runs a network for.
   set.seed(37)
-  for (n in 17:32) {
+  for (n in 17:garry:::.g_median_net_max) {
     perms <- t(replicate(500L, sample.int(n)))
     expect_identical(
       .run_net(perms, garry:::.sort_pairs(n)),
       matrix(seq_len(n), 500L, n, byrow = TRUE),
       info = n
     )
+  }
+})
+
+test_that("a plane is picked by index at every length", {
+  for (n in 1:garry:::.g_median_net_max) {
+    planes <- lapply(seq_len(n) - 1L, function(v) array(v, n))
+    i <- array(seq_len(n) - 1L, n)
+    expect_equal(garry:::.g_pick_plane(planes, i), i, info = n)
   }
 })
 
@@ -142,7 +150,7 @@ test_that("g_median's sorting network matches anvl's median exactly", {
     a[, 1L, 1L] <- NaN # an all-NaN slice
     a
   }
-  for (n in c(2L, 3L, 7L, 13L, 16L, 32L)) {
+  for (n in c(2L, 3L, 7L, 13L, 16L, 32L, 48L, 64L, garry:::.g_median_net_max)) {
     a <- holed(n)
     same(a)
     same(a, rm = FALSE)
