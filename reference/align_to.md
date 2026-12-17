@@ -39,8 +39,12 @@ A `LazyRaster` on the target grid.
 ## Details
 
 A warp takes GDAL's default tolerance, 0.125 source pixels, so a cell
-can sit that far from where the exact transform puts it. Set
-`garry.warp_exact = TRUE` for exact warps, at about five times the cost.
+can sit that far from where the exact transform puts it. The
+`garry.warp_tolerance` option, or the `GARRY_WARP_TOLERANCE` environment
+variable, sets it for a session: a smaller tolerance puts cells closer
+to the exact transform and takes longer, and 0 is the exact transform,
+at several times the cost. Bands of a STAC catalogue keep GDAL's
+default.
 
 Paste fast path: when `x` is already exactly on the target grid (same
 CRS, transform, extent and dims;

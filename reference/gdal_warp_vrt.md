@@ -1,11 +1,10 @@
 # Build a warped VRT of a source onto an exact target grid.
 
 Delegates every pixel of cross-CRS math to the GDAL warper: `-te`/`-ts`
-pin the output grid exactly to `target_grid`. GDAL's default tolerance
-applies, 0.125 source pixels, or none under `garry.warp_exact = TRUE`. A
-source nodata goes to the warper as `-srcnodata`, so it never enters
-resampling. Area outside the source footprint reads as nodata
-(`.warp_dst_nodata()`).
+pin the output grid exactly to `target_grid`, within the tolerance
+`garry.warp_tolerance` sets, GDAL's default. A source nodata goes to the
+warper as `-srcnodata`, so it never enters resampling. Area outside the
+source footprint reads as nodata (`.warp_dst_nodata()`).
 
 ## Usage
 

@@ -97,9 +97,9 @@ them assembles them (a direct window read of a source on those cells'
 pixels, a nearest warp of any other source alone, later sources
 winning where they hold data), decoded, and averaged in one pass, so
 the finer grid is never written. Cells warped from a reprojected
-source match the finer read's under <code>garry.warp_exact = TRUE</code>; with
-GDAL's approximate transformer (the default) a cell near a pixel
-boundary can take the neighbouring pixel.</p>
+source match the finer read's to the warper's tolerance (the
+<code>garry.warp_tolerance</code> option, 0.125 source pixels): a cell that near
+a pixel boundary can take the neighbouring pixel.</p>
 <p>Version 1 coarsens reads only: <code>x</code> must come straight from
 <code><a href="lazy_dataset.html">lazy_dataset()</a></code> or <code><a href="lazy_source.html">lazy_source()</a></code> (decoded or not) by
 nearest-neighbour, from sources opened without open options, and its

@@ -8,10 +8,9 @@ read one at a time and laid over each window in order
 (`gdal_read_window_multi()`): a direct window read where a source lies
 on the target's pixels
 ([`.rio_direct_spec()`](https://belian-earth.github.io/garry/reference/dot-rio_direct_spec.md),
-`partial = TRUE`), and elsewhere an exact nearest-neighbour warp of that
-source alone, clipped to its footprint. Only the sources off the
-target's pixels pay for warping, and the cells are those the warper
-gives all the sources together.
+`partial = TRUE`), and elsewhere a nearest-neighbour warp of that source
+alone. Only the sources off the target's pixels pay for warping, and the
+cells are those the warper gives all the sources together.
 
 ## Usage
 
